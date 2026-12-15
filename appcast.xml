@@ -5,16 +5,16 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>LatexOCR</title>
         <sparkle:bundleIdentifier>org.latexocr.LatexOCR</sparkle:bundleIdentifier>
         <item>
-            <title>0.6.3</title>
-            <pubDate>Tue, 15 Dec 2026 15:01:21 -0500</pubDate>
-            <sparkle:version>11</sparkle:version>
-            <sparkle:shortVersionString>0.6.3</sparkle:shortVersionString>
+            <title>0.6.4</title>
+            <pubDate>Tue, 15 Dec 2026 15:23:40 -0500</pubDate>
+            <sparkle:version>12</sparkle:version>
+            <sparkle:shortVersionString>0.6.4</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.3/LatexOCR-0.6.3-macOS-arm64.zip" length="9689537" type="application/octet-stream" sparkle:edSignature="SAAM0RjA1tvKt8GFdofrRwxADaGkvoO+4qe/Y5W2jDNPeaf8RunhYBa1cRkPY+tBBnCITC5i8nZlprPJu9ETDQ=="></enclosure>
+            <enclosure url="https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.4/LatexOCR-0.6.4-macOS-arm64.zip" length="9732175" type="application/octet-stream" sparkle:edSignature="2WrvPqMbhr0ht/LzS9uQXIMVln7z7O5Z+WArW1fOyWORaaq2E25FFGVAASOeqC42IHqfv/pR4sHWpEUuBl6gCw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: mj7PsAsFyTeRSOmzumaxbec2K/9Xq5T6N6YMwL0Hk5A/GDD5kw4llgqlSuZ0Hmi6c+nB/ppVPUIQXBdL2w3VBQ==
+edSignature: rblvQqe4zlx5zzA272YIJ3kMseZ4qZhImjo5Xx6qyX1lNZz6UEcpzFWpU8j1rWyvBCnQiAsjcV8kR4fDtRTwAQ==
 length: 1219
 -->
