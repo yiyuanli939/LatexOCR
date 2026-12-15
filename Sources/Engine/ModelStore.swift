@@ -2,15 +2,31 @@ import CryptoKit
 import Foundation
 
 enum RecognitionError: LocalizedError {
-    case missingModel, invalidModel(String), downloadFailed(String), invalidImage, empty, tooLong
+    case missingModel, invalidModel(String), unexpectedFile(String, String), downloadFailed(String)
+    case invalidImage, imageTooLarge, empty, tooLong
     var errorDescription: String? {
         switch self {
-        case .missingModel: return "Download the selected model in LatexOCR first."
-        case .invalidModel(let file): return "The file \(file) failed verification. Download the model again."
-        case .downloadFailed(let file): return "Couldn’t download \(file) from Hugging Face. Check your connection and try again."
-        case .invalidImage: return "Choose a readable image or select a larger area around the equation."
-        case .empty: return "No formula found. Select one equation with a small margin."
-        case .tooLong: return "The result was incomplete. Try a smaller selection."
+        case .missingModel:
+            return L("Download the selected model in LatexOCR first.", "请先在「模型」页下载所选模型。")
+        case .invalidModel(let file):
+            return L("\(file) failed verification. Click Verify on the Models page to repair the model.",
+                     "「\(file)」验证失败。请在「模型」页点「验证」修复模型。")
+        case .unexpectedFile(let file, let folder):
+            return L("Move \(file) out of \(folder) and try again.", "请将「\(file)」移出「\(folder)」文件夹后重试。")
+        case .downloadFailed(let file):
+            return L("Couldn’t download \(file) from Hugging Face. Check your connection and try again.",
+                     "无法从 Hugging Face 下载「\(file)」。请检查网络后重试。")
+        case .invalidImage:
+            return L("Choose a readable image or select a larger area around the equation.",
+                     "请换一张图片，或扩大公式的框选范围。")
+        case .imageTooLarge:
+            return L("This image is too large. Crop it to a single equation and try again.",
+                     "图片过大。请裁剪到只保留一个公式后重试。")
+        case .empty:
+            return L("No formula found. Select one equation with a small margin.",
+                     "未识别出公式。请只框选一个公式，四周稍留空白。")
+        case .tooLong:
+            return L("The result was incomplete. Try a smaller selection.", "识别结果不完整。请缩小框选范围后重试。")
         }
     }
 }
@@ -23,12 +39,14 @@ struct ModelStore: Sendable {
     /// Raw values are also existing on-disk directory names. CLI slugs and
     /// display titles can change without invalidating installed downloads.
     enum Model: String, CaseIterable, Sendable {
+        case paddle = "PaddleOCR-VL-1.8-8bit"
+        case paddleBF16 = "PaddleOCR-VL-1.8-bf16"
         case glm = "GLM-OCR-8bit"
         case glmBF16 = "GLM-OCR-bf16"
         case qwen = "Qwen3-VL-2B-Instruct-4bit"
         case qwen4B = "Qwen3-VL-4B-Instruct-4bit"
-        case paddle = "PaddleOCR-VL-1.8-8bit"
-        case paddleBF16 = "PaddleOCR-VL-1.8-bf16"
+
+        static let preferred = Model.paddle
 
         var slug: String { manifest.slug }
         var title: String { manifest.title }
@@ -44,11 +62,15 @@ struct ModelStore: Sendable {
             return String(format: "%.1f GB", Double(bytes) / 1_000_000_000)
         }
         fileprivate var files: [Artifact] { manifest.files }
+        fileprivate var header: (length: Int, hash: String) { manifest.header }
 
         private struct Manifest {
             let slug: String
             let title: String
             let revision: String
+            // First 8 bytes (little-endian header size) + full JSON tensor header.
+            // File sizes alone cannot validate shapes, offsets and datatypes.
+            let header: (length: Int, hash: String)
             let files: [Artifact]
         }
 
@@ -58,6 +80,7 @@ struct ModelStore: Sendable {
                 return Manifest(
                     slug: "glm", title: "GLM-OCR 8-bit",
                     revision: "350a346bea43468bcd202abb833f7d32e9a17237",
+                    header: (85_301, "c705f6e7b0964fac3947f8cd5fcd4708237222995ce98dbc5b91f8742228ea5c"),
                     files: Self.glmShared + [
                         ("config.json", 2_080, "e2261bca3c99586518b63394dde5004451813ac98dfc3a6471140d12dbc6bc75"),
                         ("model.safetensors.index.json", 55_990, "6ca5fcf1b75fac742f7e69ef8cabaf59ed49286d69b6d9612c7569c8227e0038"),
@@ -67,6 +90,7 @@ struct ModelStore: Sendable {
                 return Manifest(
                     slug: "glm-bf16", title: "GLM-OCR BF16",
                     revision: "24f15402e83baa0a80eeeaecf5480e172abc6f2e",
+                    header: (60_671, "562319eb8e45e4f49dde7726921d3eac8d5836869c048877e5d929c98d2d5f89"),
                     files: Self.glmShared + [
                         ("config.json", 1_875, "7bf6a133be2edf17779af72f5fb7e9252199ef58fe6b29c26bf249c071087354"),
                         ("model.safetensors.index.json", 39_232, "b25dcc93cd6c638d344ee12f9a0da2352c7fe6673debc5c324d248637480549b"),
@@ -76,6 +100,7 @@ struct ModelStore: Sendable {
                 return Manifest(
                     slug: "qwen", title: "Qwen3-VL 2B",
                     revision: "9c4f5209e57b31f4b9dfba735de3fb983739c9cc",
+                    header: (125_273, "b556acbac034b646ba400dcbb183aca9dbd24242a3c1a986779424677d09c31c"),
                     files: Self.qwenShared + [
                         ("config.json", 7_137, "6e992843f82cbaf02e8eae2f1c803f8a56f70951fa8a1f30fc1bf8d9ec2d7ec3"),
                         ("generation_config.json", 269, "1e241830b48b397cb0900101421df5450baddc7adf01e5fc86b5615865f3bae4"),
@@ -86,6 +111,7 @@ struct ModelStore: Sendable {
                 return Manifest(
                     slug: "qwen-4b", title: "Qwen3-VL 4B",
                     revision: "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b",
+                    header: (151_667, "f893eccfebcbab1ebbef3aa2ef4fd745658f8db0589698826740c9e84486b164"),
                     files: Self.qwenShared + [
                         ("config.json", 7_137, "07406d087dfb8a8849427a4da81bc9edd1dd942e518493629b5a983169b47820"),
                         ("generation_config.json", 269, "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44"),
@@ -97,6 +123,7 @@ struct ModelStore: Sendable {
                 return Manifest(
                     slug: "paddle", title: "PaddleOCR-VL 1.8 8-bit",
                     revision: "4c7db27f2445ca044fd9fca33096ad1e1733e166",
+                    header: (107_614, "010db948e69ff9c303e64ee142885cef926d41d9b24ee20dadc906d07cb862fb"),
                     files: Self.paddleShared + [
                         ("config.json", 2_701, "63d6979def77caac26a6cbf9798764d06a534878723c8e84681dbeb29a520cc5"),
                         ("model.safetensors.index.json", 69_880, "6b27d4a81b0461e6d65431072ad6d617d83c95213de7ba9684abf1e79c2fe095"),
@@ -106,6 +133,7 @@ struct ModelStore: Sendable {
                 return Manifest(
                     slug: "paddle-bf16", title: "PaddleOCR-VL 1.8 BF16",
                     revision: "219fa00947a7e8b1af42acf87fe7ad0ab0c29198",
+                    header: (57_516, "60c1683a6e0290cf9fbdbd81ac8d0441477e5a2167c408c0c2bc1934651faa61"),
                     files: Self.paddleShared + [
                         ("config.json", 2_496, "1f1fdcac4ceed40e53fcf0028e503fd56ccf3f57760326046011f7c4089275ff"),
                         ("model.safetensors.index.json", 36_584, "cf911374fdab084f5cb8f5da421db3cc9723e8bf47d21a7e4be094bc87c7ea4b"),
@@ -145,32 +173,83 @@ struct ModelStore: Sendable {
     let directory: URL
     let model: Model
 
-    init(model: Model = .glm, directory: URL? = nil) {
+    init(model: Model = .preferred, directory: URL? = nil) {
         self.model = model
         self.directory = directory ?? Self.support.appending(path: "Models", directoryHint: .isDirectory)
             .appending(path: model.rawValue, directoryHint: .isDirectory)
     }
 
     var installed: Bool {
-        model.files.allSatisfy { file in
-            let values = try? directory.appending(path: file.name).resourceValues(forKeys: [.fileSizeKey])
-            return values?.fileSize == Int(file.size)
+        model.files.allSatisfy { Self.hasExpectedSize(directory.appending(path: $0.name), bytes: $0.size) }
+    }
+
+    private static func hasExpectedSize(_ url: URL, bytes: Int64) -> Bool {
+        let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        return values?.isRegularFile == true && values?.fileSize == Int(bytes)
+    }
+
+    /// MLX recursively loads every .safetensors file and also looks for
+    /// optional configuration files. Never merge an old shard or foreign
+    /// generation settings with a pinned checkpoint. Leave those files intact.
+    private func checkDirectory() throws {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey]
+        guard let items = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: Array(keys)) else {
+            throw RecognitionError.missingModel
+        }
+        let names = Set(model.files.map(\.name))
+        for case let url as URL in items {
+            try Task.checkCancellation()
+            let name = url.lastPathComponent
+            let atRoot = items.level == 1
+            let expected = atRoot && names.contains(name)
+            if expected {
+                if try url.resourceValues(forKeys: keys).isRegularFile == true { continue }
+            } else if url.pathExtension != "safetensors" &&
+                        !(atRoot && ["json", "jinja"].contains(url.pathExtension.lowercased())) {
+                continue
+            }
+            let relative = url.pathComponents.suffix(items.level).joined(separator: "/")
+            throw RecognitionError.unexpectedFile(relative, directory.lastPathComponent)
         }
     }
 
-    static func digest(_ url: URL) throws -> String {
+    /// Check every byte MLX interprets as configuration before loading.
+    /// Full multi-GB payload verification stays in Download / Verify, so
+    /// unlocking the first capture does not scan gigabytes of tensor data.
+    func validateForLoad() throws {
+        try Task.checkCancellation()
+        try checkDirectory()
+        for file in model.files {
+            let url = directory.appending(path: file.name)
+            guard Self.hasExpectedSize(url, bytes: file.size) else { throw RecognitionError.missingModel }
+            let weights = file.name == "model.safetensors"
+            let hash = try Self.digest(url, prefix: weights ? model.header.length : nil)
+            guard hash == (weights ? model.header.hash : file.hash) else {
+                throw RecognitionError.invalidModel(file.name)
+            }
+        }
+    }
+
+    static func digest(_ url: URL, prefix: Int? = nil) throws -> String {
+        try Task.checkCancellation()
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hash = SHA256()
-        while let chunk = try handle.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty {
+        var remaining = prefix ?? Int.max
+        while remaining > 0 {
             try Task.checkCancellation()
+            guard let chunk = try handle.read(upToCount: min(remaining, 4 * 1024 * 1024)),
+                  !chunk.isEmpty else { break }
             hash.update(data: chunk)
+            remaining -= chunk.count
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     func download(progress: @escaping @Sendable (Double) -> Void) async throws {
+        try Task.checkCancellation()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try checkDirectory()
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         let files = model.files
@@ -181,20 +260,29 @@ struct ModelStore: Sendable {
             let target = directory.appending(path: file.name)
             let offset = completed
             completed += file.size
-            if (try? Self.digest(target)) == file.hash {
+            if Self.hasExpectedSize(target, bytes: file.size), try Self.digest(target) == file.hash {
                 progress(Double(completed) / total)
                 continue
             }
+            try Task.checkCancellation()
             let url = URL(string: "https://huggingface.co/mlx-community/\(model.rawValue)/resolve/\(model.revision)/\(file.name)")!
-            let delegate = DownloadObserver { bytes in
+            let delegate = DownloadObserver(limit: file.size) { bytes in
                 progress(min(1, Double(offset + bytes) / total))
             }
-            let (temporary, response) = try await session.download(from: url, delegate: delegate)
+            let temporary: URL, response: URLResponse
+            do {
+                (temporary, response) = try await session.download(from: url, delegate: delegate)
+            } catch {
+                try Task.checkCancellation()
+                throw RecognitionError.downloadFailed(file.name)
+            }
             defer { try? FileManager.default.removeItem(at: temporary) }
+            try Task.checkCancellation()
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                 throw RecognitionError.downloadFailed(file.name)
             }
-            guard try Self.digest(temporary) == file.hash else {
+            guard Self.hasExpectedSize(temporary, bytes: file.size),
+                  try Self.digest(temporary) == file.hash else {
                 throw RecognitionError.invalidModel(file.name)
             }
             try Task.checkCancellation()
@@ -209,13 +297,23 @@ struct ModelStore: Sendable {
 }
 
 private final class DownloadObserver: NSObject, URLSessionDownloadDelegate {
+    let limit: Int64
     let report: @Sendable (Int64) -> Void
-    init(report: @escaping @Sendable (Int64) -> Void) { self.report = report }
+    init(limit: Int64, report: @escaping @Sendable (Int64) -> Void) {
+        self.limit = limit
+        self.report = report
+    }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {}
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
-        report(totalBytesWritten)
+        guard totalBytesWritten <= limit else { downloadTask.cancel(); return }
+        // A progress update schedules work on the main actor. Coalesce small
+        // network writes to avoid flooding the UI while downloading GB files.
+        let stride = max(1, limit / 500)
+        if totalBytesWritten / stride > (totalBytesWritten - bytesWritten) / stride {
+            report(totalBytesWritten)
+        }
     }
 }

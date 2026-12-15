@@ -1,8 +1,28 @@
+import AppKit
 import XCTest
 import ScreenCaptureKit
 @testable import LatexOCR
 
 final class CaptureTests: XCTestCase {
+    @MainActor
+    func testPanelShortcutRespectsCustomBindingRecorderAndKeyUp() throws {
+        func key(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [.control, .command],
+                                            timestamp: 0, windowNumber: 0, context: nil, characters: "m",
+                                            charactersIgnoringModifiers: "m", isARepeat: false, keyCode: 46))
+        }
+        let down = try key(.keyDown)
+        XCTAssertTrue(CaptureKeyPanel.matches(down, shortcut: .init(.m, modifiers: [.control, .command]),
+                                              inFieldEditor: false))
+        XCTAssertFalse(CaptureKeyPanel.matches(down, shortcut: .init(.m, modifiers: [.control, .command]),
+                                               inFieldEditor: true))
+        XCTAssertFalse(CaptureKeyPanel.matches(down, shortcut: .init(.k, modifiers: [.control, .command]),
+                                               inFieldEditor: false))
+        XCTAssertFalse(CaptureKeyPanel.matches(down, shortcut: nil, inFieldEditor: false))
+        XCTAssertFalse(CaptureKeyPanel.matches(try key(.keyUp), shortcut: .init(.m, modifiers: [.control, .command]),
+                                               inFieldEditor: false))
+    }
+
     func testSelectionUsesTheChosenDisplaysOrigin() throws {
         // Same region on screens to the left, above, and below the main screen.
         for offset in [CGPoint(x: -1440, y: 100), CGPoint(x: 50, y: 900), CGPoint(x: 0, y: -900)] {
@@ -57,6 +77,45 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(region.screenRect, global.integral)
     }
 
+    func testFractionalDisplayOriginAndMalformedCoordinates() throws {
+        let screen = CGRect(x: -899.5, y: -720.25, width: 900, height: 720)
+        let local = CGRect(x: 1.5, y: 1.25, width: 905, height: 735)
+        let crop = local.offsetBy(dx: screen.minX, dy: screen.minY)
+        let region = try XCTUnwrap(CaptureRegion(displayID: 9, screenFrame: screen, selection: crop))
+        XCTAssertTrue(screen.contains(region.screenRect))
+        XCTAssertEqual(region.sourceRect, CGRect(x: 1, y: 0, width: 899, height: 719))
+        XCTAssertNil(CaptureRegion(displayID: 1, screenFrame: screen, selection: .infinite))
+        XCTAssertNil(CaptureRegion(displayID: 1, screenFrame: screen,
+                                   selection: CGRect(x: CGFloat.nan, y: 1, width: 100, height: 10)))
+        XCTAssertEqual(CaptureRegion.pixelSize(of: CGRect(x: 0, y: 0, width: 42, height: 23), scale: .nan),
+                       CGSize(width: 42, height: 23))
+    }
+
+    func testLargeCaptureLimitsAllocationWithoutChangingSelection() throws {
+        let image = CGRect(x: 20, y: 45, width: 3840, height: 2160)
+        let screen = CGRect(x: 0, y: 0, width: 4096, height: 2304)
+        let region = try XCTUnwrap(CaptureRegion(displayID: 3, screenFrame: screen, selection: image))
+        let config = region.configuration(scale: 2)
+        XCTAssertEqual(config.sourceRect.size, image.size)
+        XCTAssertEqual(config.width, 4096)
+        XCTAssertEqual(config.height, 2304)
+        XCTAssertEqual(CaptureRegion.pixelSize(of: image, scale: 2), CGSize(width: 4096, height: 2304))
+        XCTAssertEqual(CaptureRegion.pixelSize(of: image, scale: 1), image.size)
+    }
+
+    func testSmallPointerMovementOnlyRepaintsTheMovingEdges() {
+        let initial = CGRect(x: 100, y: 100, width: 900, height: 600)
+        let updated = CGRect(x: 100, y: 100, width: 902, height: 603)
+        let strips = SelectionLayout.changedEdges(from: initial, to: updated)
+        XCTAssertEqual(strips.count, 2)
+        for point in [CGPoint(x: 1002, y: 99), CGPoint(x: 1002, y: 703), CGPoint(x: 99, y: 703)] {
+            XCTAssertTrue(strips.contains { $0.contains(point) })
+        }
+        XCTAssertFalse(strips.contains { $0.contains(CGPoint(x: 500, y: 300)) })
+        XCTAssertTrue(SelectionLayout.changedEdges(from: initial, to: initial).isEmpty)
+        XCTAssertTrue(SelectionLayout.changedEdges(from: updated, to: nil).contains { $0.contains(updated) })
+    }
+
     func testPixelReadoutFollowsEachMovingCorner() throws {
         let bounds = CGRect(x: 0, y: 0, width: 960, height: 600)
         let rect = CGRect(x: 200, y: 200, width: 350, height: 160)
@@ -91,6 +150,104 @@ final class CaptureTests: XCTestCase {
         task.cancel() // Still on the main actor, before the selection can start.
         let image = try await task.value
         XCTAssertNil(image)
+        XCTAssertNil(capture.lastScreenRect)
+    }
+
+    private func sampleRegion() throws -> CaptureRegion {
+        try XCTUnwrap(CaptureRegion(displayID: 7, screenFrame: CGRect(x: -900, y: 0, width: 900, height: 600),
+                                    selection: CGRect(x: -800, y: 100, width: 200, height: 120)))
+    }
+
+    @MainActor
+    func testPermissionFailuresBeforeAndAfterPreflight() async throws {
+        let events = NotificationCenter()
+        let capture = RegionCapture(displayEvents: events, workspaceEvents: events)
+        for granted in [false, true] {
+            do {
+                _ = try await capture.select(access: { granted }, prepare: {
+                    XCTAssertTrue(granted)
+                    throw SCStreamError(.userDeclined)
+                }, choose: { _ in XCTAssertTrue(granted) })
+                XCTFail("A denied request must report a permission failure")
+            } catch CaptureError.permissionDenied {}
+            XCTAssertNil(capture.lastScreenRect)
+        }
+    }
+
+    @MainActor
+    func testDisplayAndSpaceChangesAfterMouseUpDiscardTheRead() async throws {
+        let events = NotificationCenter()
+        let capture = RegionCapture(displayEvents: events, workspaceEvents: events)
+        let region = try sampleRegion()
+        for name in [NSApplication.didChangeScreenParametersNotification,
+                     NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            let image = try await capture.select(access: { true }, prepare: {
+                return { _ in
+                    events.post(name: name, object: nil)
+                    throw CaptureError.displayUnavailable
+                }
+            }, choose: { finish in finish(region) })
+            XCTAssertNil(image)
+            XCTAssertNil(capture.lastScreenRect)
+        }
+    }
+
+    @MainActor
+    func testTimeoutAndStaleCallbacksDoNotInterruptNextRead() async throws {
+        let events = NotificationCenter()
+        let capture = RegionCapture(displayEvents: events, workspaceEvents: events)
+        let region = try sampleRegion()
+        var oldFinish: ((CaptureRegion?) -> Void)?
+        do {
+            _ = try await capture.select(access: { true }, prepare: {
+                try await Task.sleep(for: .seconds(10))
+                throw CaptureError.displayUnavailable
+            }, timeout: .milliseconds(20), choose: { finish in
+                oldFinish = finish
+                finish(region)
+            })
+            XCTFail("A stalled display service should time out")
+        } catch CaptureError.timedOut {}
+
+        let context = try XCTUnwrap(CGContext(data: nil, width: 24, height: 18, bitsPerComponent: 8,
+                                              bytesPerRow: 24, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        let sample = try XCTUnwrap(context.makeImage())
+        let result = try await capture.select(access: { true }, prepare: {
+            return { _ in sample }
+        }, choose: { finish in
+            oldFinish?(nil)
+            finish(region)
+            finish(nil)
+        })
+        XCTAssertTrue(result === sample)
+        XCTAssertEqual(capture.lastScreenRect, region.screenRect)
+    }
+
+    @MainActor
+    func testCancelWhileMetadataIsSuspendedNeverStartsARead() async throws {
+        let events = NotificationCenter()
+        let capture = RegionCapture(displayEvents: events, workspaceEvents: events)
+        let region = try sampleRegion()
+        var resume: CheckedContinuation<Void, Never>?
+        let started = expectation(description: "Preparing metadata")
+        let task = Task { @MainActor in
+            try await capture.select(access: { true }, prepare: {
+                await withCheckedContinuation { continuation in
+                    resume = continuation
+                    started.fulfill()
+                }
+                return { _ in
+                    XCTFail("A cancelled request must not take a screenshot")
+                    throw CaptureError.displayUnavailable
+                }
+            }, choose: { finish in finish(region) })
+        }
+        await fulfillment(of: [started], timeout: 2)
+        defer { resume?.resume() }
+        task.cancel()
+        let result = try await task.value
+        XCTAssertNil(result)
         XCTAssertNil(capture.lastScreenRect)
     }
 }

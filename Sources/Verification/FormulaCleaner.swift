@@ -1,20 +1,23 @@
 import Foundation
 
 enum FormulaFormat: String, CaseIterable, Identifiable {
-    case latex, inline, display
+    case latex, inline, display, mathML, png
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .latex: "LaTeX"
-        case .inline: "Inline ($)"
-        case .display: "Display ($$)"
+        case .inline: L("Inline ($)", "行内公式 ($)")
+        case .display: L("Display ($$)", "行间公式 ($$)")
+        case .mathML: "MathML"
+        case .png: L("Transparent PNG", "透明背景 PNG")
         }
     }
 
-    func format(_ latex: String) -> String {
+    func format(_ latex: String) -> String? {
         switch self {
+        case .mathML, .png: nil
         case .latex: latex
         case .inline: "$\(latex)$"
         case .display: "$$\n\(latex)\n$$"
@@ -197,24 +200,28 @@ enum FormulaCleaner {
 
     static func warning(for latex: String) -> String? {
         if latex.trimmingCharacters(in: trim).isEmpty {
-            return "No formula found. Try capturing a single equation."
+            return L("No formula found. Try capturing a single equation.", "未识别出公式。请只框选一个公式。")
         }
         if latex.contains("```") || latex.contains("<|endoftext|>") {
-            return "The result contains extra markup. Check the formula before copying."
+            return L("The result contains extra markup. Check the formula before copying.",
+                     "结果中有多余的标记。请核对公式后再复制。")
         }
         var depth = 0
         for token in tokenize(latex) {
             if restricted.contains(token) || token.hasPrefix("%") {
-                return "The result contains a comment or a command outside normal math. Review before copying."
+                return L("The result contains a comment or a command outside normal math. Review before copying.",
+                         "结果中有注释或非数学命令。请核对后再复制。")
             }
             if delimiters.contains(token) {
-                return "Check the math delimiters or capture one formula at a time."
+                return L("Check the math delimiters or capture one formula at a time.",
+                         "请检查公式定界符，或一次只框选一个公式。")
             }
             if token == "{" { depth += 1 }
             if token == "}" { depth -= 1 }
             if depth < 0 { break }
         }
-        return depth == 0 ? nil : "The braces don’t match. Check the formula before copying."
+        return depth == 0 ? nil : L("The braces don’t match. Check the formula before copying.",
+                                     "花括号不成对。请核对公式后再复制。")
     }
 
     private static func tokenize(_ latex: String) -> [String] {

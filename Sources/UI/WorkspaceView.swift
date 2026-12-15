@@ -1,369 +1,411 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct WorkspaceView: View {
-    static let size = CGSize(width: 536, height: 386)
+    static let size = CGSize(width: 592, height: 424)
     @ObservedObject var model: Workspace
-    @Environment(\.colorScheme) private var scheme
+    @State private var firstDownload = ModelStore.Model.preferred
+    @State private var dropping = false
+    @State private var enlarged = false
+    @Namespace private var underline
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var firstDownload = ModelStore.Model.glm
-
-    private var title: String {
-        switch model.page {
-        case .formula: return "LatexOCR"
-        case .settings, .models: return "Settings"
-        case .history: return "History"
-        }
-    }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            navigation
+            Hairline()
+            if let message = model.error { notice(message, isError: true) }
             Group {
                 switch model.page {
-                case .settings, .models: PreferencesView(model: model)
                 case .history: HistoryView(model: model)
+                case .settings, .models: PreferencesView(model: model)
                 case .formula:
-                    VStack(spacing: 10) {
-                        if let error = model.error {
-                            notice(error, isError: true)
-                        }
-                        if !model.ready || model.job == .downloading {
-                            download
-                        } else if !model.hasResult {
-                            welcome
-                        } else {
-                            result
-                        }
-                    }
-                    .padding(.horizontal, 16).padding(.bottom, 15)
+                    if model.job == .downloading || !model.ready { setup }
+                    else if model.job == .importing { busy(L("Opening image", "正在打开图像")) }
+                    else if model.hasResult && !model.atStart { result }
+                    else { start }
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .environment(\.locale, Locale(identifier: L("en", "zh-Hans")))
+        .buttonStyle(InkButton())
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .tint(Ink.accent)
+        .background(Ink.paper).foregroundStyle(Ink.text).tint(Ink.jade)
         .ignoresSafeArea()
         .onExitCommand {
-            if model.job != nil { model.cancelJob() }
+            if enlarged { enlarged = false }
+            else if model.job != nil { model.cancelJob() }
             else if model.page != .formula { model.page = .formula }
             else { _ = model.hideWindow() }
         }
-    }
-
-    private var header: some View {
-        HStack(spacing: 1) {
-            Spacer()
-            if model.page == .formula {
-                Button { model.page = .history } label: {
-                    Image(systemName: "clock.arrow.circlepath")
-                }.help("History").accessibilityLabel("History")
-                Button { model.page = .settings } label: {
-                    Image(systemName: "gearshape")
-                }.help("Settings").accessibilityLabel("Settings")
-                Menu {
-                    Button("Open Image…", systemImage: "photo", action: model.openFile).keyboardShortcut("o")
-                    Button("Paste Image", systemImage: "doc.on.clipboard", action: model.pasteImage)
-                    Divider()
-                    Button("Copy MathML", systemImage: "doc.on.doc") { model.copy(mathML: true) }
-                        .disabled(!model.canExport)
-                    Button("Export Word Equation…", systemImage: "square.and.arrow.up", action: model.exportWord)
-                        .disabled(!WordExporter.available || !model.canExport)
-                        .help("Requires Microsoft Word in Applications")
-                    Divider()
-                    Button("Manage Models…", systemImage: "cpu") { model.page = .models }
-                    Button("Quit LatexOCR", systemImage: "power") { NSApp.terminate(nil) }
-                        .keyboardShortcut("q")
-                } label: {
-                    Image(systemName: "ellipsis.circle").font(.system(size: 14)).frame(width: 26, height: 26)
-                        .foregroundStyle(.secondary)
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("More actions").accessibilityLabel("More actions")
-            } else {
-                Button("Done") { model.page = .formula }
-                    .buttonStyle(PanelButton(kind: .secondary, compact: true))
-            }
+        .onChange(of: model.job) { _, job in if job != nil { enlarged = false } }
+        .onChange(of: model.preview == nil) { _, empty in if empty { enlarged = false } }
+        .onChange(of: model.showOriginal) { _, original in
+            if !original && model.preview == nil { enlarged = false }
         }
-        .buttonStyle(PanelButton(compact: true))
-        .padding(.horizontal, 15).frame(height: 48)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard model.ready, model.job != .downloading, urls.count == 1,
+                  let url = urls.first, url.isFileURL else { return false }
+            model.openImage(url)
+            return true
+        } isTargeted: { dropping = $0 }
         .overlay {
-            HStack(spacing: 5) {
-                if model.page == .formula {
-                    Image(systemName: "function").foregroundStyle(Ink.accent).fontWeight(.bold)
-                }
-                Text(title).font(.system(size: 14, weight: .semibold))
-            }.allowsHitTesting(false)
+            if dropping, model.ready, model.job != .downloading {
+                RoundedRectangle(cornerRadius: 16).strokeBorder(Ink.jade, lineWidth: 2)
+                    .padding(5).allowsHitTesting(false)
+            }
         }
     }
 
-    private func notice(_ text: String, isError: Bool = false) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: isError ? "exclamationmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(isError ? Color.red : Color.orange)
-            Text(text).font(.system(size: 12)).lineLimit(3).help(text).fixedSize(horizontal: false, vertical: true)
+    private var navigation: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: 92)
             Spacer(minLength: 0)
-            if isError && model.permissionDenied {
-                Button("Settings…") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                        NSWorkspace.shared.open(url)
+            HStack(spacing: 21) {
+                section(L("Equation", "公式"), .formula)
+                section(L("History", "历史记录"), .history)
+                section(L("Models", "模型"), .models)
+                section(L("Settings", "设置"), .settings)
+            }
+            Spacer(minLength: 0)
+            Menu {
+                Button(L("Capture Equation", "截取公式"), systemImage: "viewfinder", action: model.snip)
+                    .disabled(!model.ready)
+                Button(L("Open Image…", "打开图像…"), systemImage: "folder", action: model.openFile)
+                    .keyboardShortcut("o").disabled(!model.ready)
+                Button(L("Paste Image", "粘贴图像"), systemImage: "doc.on.clipboard", action: model.pasteImage)
+                    .disabled(!model.ready)
+                if model.hasResult && model.job == nil {
+                    Button(model.atStart ? L("Back to Equation", "返回公式") : L("Show Start Page", "显示首页")) {
+                        model.atStart.toggle()
+                        model.page = .formula
                     }
-                }.buttonStyle(.link)
-            }
-            if isError {
-                Button(action: model.dismissError) { Image(systemName: "xmark") }
-                    .buttonStyle(.plain).accessibilityLabel("Dismiss")
-            } else if model.source != nil, model.preview != nil, !model.showOriginal {
-                Button("Original") { model.showOriginal = true }.buttonStyle(.link)
-            }
-        }
-        .padding(.vertical, 7).padding(.horizontal, 12)
-        .background((isError ? Color.red : .orange).opacity(0.09),
-                    in: RoundedRectangle(cornerRadius: isError ? 10 : 0))
+                }
+                Divider()
+                exportOptions
+                Divider()
+                Button(L("Quit LatexOCR", "退出 LatexOCR"), systemImage: "power") { NSApp.terminate(nil) }.keyboardShortcut("q")
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
+                    .frame(width: 33, height: 28).contentShape(Rectangle())
+            }.inkMenu().accessibilityLabel(L("More actions", "更多操作")).help(L("More actions", "更多操作"))
+                .frame(width: 78, alignment: .trailing).padding(.trailing, 14)
+        }.frame(height: 49)
     }
 
-    private var captureButton: some View {
-        Button(action: model.snip) {
+    @ViewBuilder private var exportOptions: some View {
+        Button(L("Copy MathML", "复制 MathML"), systemImage: "doc.on.doc") { model.copy(mathML: true) }
+            .disabled(!model.canExport)
+        Button(L("Export Word Equation…", "导出 Word 公式…"), systemImage: "doc.badge.arrow.up", action: model.exportWord)
+            .disabled(!WordExporter.available || !model.canExport)
+            .help(L("Requires Microsoft Word in Applications", "需在“应用程序”中安装 Microsoft Word"))
+    }
+
+    private func section(_ label: String, _ page: Workspace.Page) -> some View {
+        let selected = model.page == page
+        return Button {
+            if model.page == page && page == .formula && model.job == nil { model.atStart = false }
+            model.page = page
+            enlarged = false
+        } label: {
+            Text(label)
+                .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Ink.text : Ink.quiet)
+                .fixedSize().padding(.horizontal, 2).frame(height: 49)
+                .contentShape(Rectangle())
+                .overlay(alignment: .bottom) {
+                    if selected {
+                        Rectangle().fill(Ink.accent).frame(height: 2)
+                            .matchedGeometryEffect(id: "section", in: underline)
+                    }
+                }
+        }.buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: model.page)
+    }
+
+    private var start: some View {
+        VStack(spacing: 0) {
+            Spacer()
+            TeXMark(size: 54, full: true).padding(.bottom, 13)
+            Text(L("Turn an equation into editable LaTeX.", "将公式转为可编辑的 LaTeX"))
+                .font(Ink.roman(17)).foregroundStyle(Ink.quiet)
+            Spacer().frame(maxHeight: 32)
+            capture(large: true).keyboardShortcut(.return, modifiers: [])
             HStack(spacing: 7) {
-                Image(systemName: "viewfinder").fontWeight(.semibold)
-                Text("Capture")
-                if !model.conflict, !model.shortcut.isEmpty {
-                    Text(model.shortcut).font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 5).frame(height: 19)
-                        .background((model.hasResult ? Ink.soft : Color.white.opacity(0.17)),
-                                    in: RoundedRectangle(cornerRadius: 5))
-                }
+                Button(L("Open image", "打开图像"), systemImage: "folder", action: model.openFile)
+                    .help(L("Open an image file  ⌘O", "打开图像文件  ⌘O"))
+                Rectangle().fill(Ink.line).frame(width: 1, height: 12)
+                Button(L("Paste image", "粘贴图像"), systemImage: "doc.on.clipboard", action: model.pasteImage)
+                    .keyboardShortcut("v").help(L("Paste an image  ⌘V", "粘贴图像  ⌘V"))
+            }.padding(.top, 9)
+            if model.conflict {
+                Button(L("\(model.shortcut) is in use. Change shortcut…", "\(model.shortcut) 已被占用。更改快捷键…")) {
+                    model.page = .settings
+                }.buttonStyle(.link).foregroundStyle(Ink.accent)
             }
-        }
-        .buttonStyle(PanelButton(kind: model.hasResult ? .secondary : .primary))
-        .help("Capture a new equation \(model.shortcut)")
-    }
-
-    private var welcome: some View {
-        VStack(spacing: 12) {
-            VStack(spacing: 0) {
-                CaptureArtwork().frame(minHeight: 82, maxHeight: 140)
-                Text("Capture an equation").font(.system(size: 22, weight: .semibold)).padding(.top, 15)
-                if model.conflict {
-                    Button("\(model.shortcut) is in use. Choose another shortcut.") { model.page = .settings }
-                        .buttonStyle(.link).padding(.top, 7)
-                } else {
-                    Text("Drag around a formula to get editable LaTeX.")
-                        .foregroundStyle(.secondary).padding(.top, 7)
-                }
-                HStack(spacing: 12) {
-                    captureButton.keyboardShortcut(.return, modifiers: [])
-                    Button("Open image…", action: model.openFile).buttonStyle(PanelButton())
-                    Button("Paste image", action: model.pasteImage).keyboardShortcut("v").buttonStyle(PanelButton())
-                }.padding(.top, 20)
-                Spacer(minLength: 12)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .sheetSurface()
-            HStack {
-                Label("On this Mac", systemImage: "lock").foregroundStyle(.secondary)
+            Spacer()
+            Hairline()
+            HStack(spacing: 5) {
+                modelPicker
                 Spacer()
-                Menu {
-                    Picker("First read", selection: Binding(get: { model.models.primary }, set: model.selectPrimary)) {
-                        ForEach(model.models.installed, id: \.self) { Text($0.title).tag($0) }
-                    }.pickerStyle(.inline)
-                    Divider()
-                    Button("Manage Models…") { model.page = .models }
-                } label: {
-                    Label(model.models.primary.title, systemImage: "cpu")
-                }.menuStyle(.borderlessButton).fixedSize()
-            }.font(.system(size: 12)).padding(.horizontal, 4).frame(height: 26)
+                if model.hasResult {
+                    Button(L("Back to equation", "返回公式"), systemImage: "arrow.uturn.backward") { model.atStart = false }
+                } else {
+                    Label(L("Runs locally", "本机识别"), systemImage: "lock").font(.system(size: 11.5)).foregroundStyle(Ink.quiet)
+                }
+            }.padding(.horizontal, 22).frame(height: 47)
         }
     }
 
-    private var download: some View {
-        VStack(spacing: 12) {
-            CaptureArtwork().frame(minHeight: 72, maxHeight: 115)
-            Text("Set up local recognition").font(.title2.bold())
-            Text("Download a model from Hugging Face.\nYour screenshots stay on this Mac.")
-                .multilineTextAlignment(.center).foregroundStyle(.secondary)
+    private var modelPicker: some View {
+        Menu {
+            Picker(L("Primary model", "主模型"), selection: Binding(get: { model.models.primary }, set: model.selectPrimary)) {
+                ForEach(model.models.installed, id: \.self) { Text($0.title).tag($0) }
+            }.pickerStyle(.inline)
+            Divider()
+            Button(L("Manage Models…", "管理模型…")) { model.page = .models }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "cpu")
+                Text(model.models.primary.title)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
+            }.font(.system(size: 12, weight: .medium)).frame(height: 28)
+        }.inkMenu().help(L("Choose the model for new captures", "选择截取公式时使用的模型"))
+    }
+
+    private func capture(large: Bool) -> some View {
+        Button(action: model.snip) {
+            HStack(spacing: large ? 10 : 7) {
+                Image(systemName: "viewfinder").font(.system(size: large ? 17 : 14, weight: .medium))
+                Text(large ? L("Capture equation", "截取公式") : L("Capture", "截取"))
+                if !model.conflict, !model.shortcut.isEmpty {
+                    KeyHint(text: model.shortcut).padding(.leading, large ? 12 : 0)
+                }
+            }
+        }.buttonStyle(InkButton(kind: large ? .main : .tool, large: large))
+            .help(L("Select a new equation \(model.shortcut)", "截取新公式  \(model.shortcut)"))
+    }
+
+    private var setup: some View {
+        VStack(spacing: 17) {
+            TeXMark(size: 39, full: true)
             if model.job == .downloading {
-                Text(model.downloading.title).fontWeight(.medium)
-                ProgressView(value: model.progress).frame(width: 280)
+                let name = model.downloading.title
+                let status = model.verifying
+                    ? L("Verifying \(name)", "正在验证 \(name)")
+                    : L("Downloading \(name)", "正在下载 \(name)")
+                Text(status).font(Ink.roman(18))
+                ProgressView(value: model.progress).frame(width: 300).accessibilityLabel(status)
                 HStack {
-                    Text(model.progress >= 1 ? "Verifying files…" : model.progress.formatted(.percent))
-                    Button("Cancel", action: model.cancelJob).buttonStyle(.link)
+                    Text(model.progress.formatted(.percent)).monospacedDigit()
+                    Button(L("Cancel", "取消"), action: model.cancelJob)
                 }
             } else {
-                Picker("Model", selection: $firstDownload) {
+                Text(L("Choose one model for offline recognition.", "选择离线识别模型")).font(Ink.roman(18))
+                Picker(L("Model", "模型"), selection: $firstDownload) {
                     ForEach(ModelStore.Model.allCases, id: \.self) { reader in
-                        Text(reader.title + (reader == .glm ? " (recommended)" : "")).tag(reader)
+                        Text(reader.title + (reader == .preferred ? L(" (recommended)", "（推荐）") : "")).tag(reader)
                     }
-                }.fixedSize()
-                Button("Download · \(firstDownload.sizeLabel)") { model.install(firstDownload) }
-                    .buttonStyle(PanelButton(kind: .primary))
+                }.labelsHidden().frame(width: 300)
+                Button(L("Download · \(firstDownload.sizeLabel)", "下载 · \(firstDownload.sizeLabel)")) { model.install(firstDownload) }
+                    .buttonStyle(InkButton(kind: .main))
+                Text(L("Downloads from Hugging Face. Images stay on your Mac.", "模型从 Hugging Face 下载，图像仅在本机处理。"))
+                    .font(.caption).foregroundStyle(Ink.quiet)
             }
-            Spacer(minLength: 10)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).sheetSurface()
+        }
     }
 
     private var result: some View {
-        VStack(spacing: 13) {
-            VStack(spacing: 0) {
-                preview
-                Rectangle().fill(Ink.line).frame(height: 1)
-                if let warning = model.warning { notice(warning) }
+        VStack(spacing: 0) {
+            if let warning = model.warning { notice(warning) }
+            HStack(spacing: 4) {
+                if model.job != .reading {
+                    Button { model.atStart = true } label: {
+                        Image(systemName: "chevron.left").fontWeight(.medium)
+                    }.accessibilityLabel(L("Start page", "首页"))
+                        .help(L("Return to start without clearing this equation", "返回首页并保留当前公式"))
+                        .disabled(model.job != nil)
+                }
+                if let time = model.elapsed {
+                    Text(model.readerName)
+                    Text("·")
+                    Text(time < 1 ? "\(Int(time * 1000)) " + L("ms", "毫秒") : String(format: L("%.2f s", "%.2f 秒"), time))
+                        .monospacedDigit()
+                } else if model.job == .reading {
+                    Text(model.reading.title).padding(.leading, 8)
+                } else { Text(model.readerName) }
+                Spacer(minLength: 0)
+                if model.source != nil && (model.preview != nil || model.editing) {
+                    let back = model.preview == nil ? L("Back to source", "返回源码") : L("Show formula", "显示公式")
+                    Button(model.showOriginal ? back : L("Show original", "显示原图"),
+                           systemImage: model.showOriginal ? "function" : "photo") {
+                        model.showOriginal.toggle()
+                    }.keyboardShortcut("1", modifiers: .command)
+                }
+                if model.job != .reading, model.preview != nil || (model.source != nil && (model.showOriginal || !model.editing)) {
+                    let label = enlarged ? L("Exit expanded view", "收起预览") : L("Expand preview", "展开预览")
+                    Button { enlarged.toggle() } label: {
+                        Image(systemName: enlarged ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    }.accessibilityLabel(label).help(label)
+                }
+            }.font(.system(size: 11.5, weight: .medium)).foregroundStyle(Ink.quiet)
+                .padding(.horizontal, 16).frame(height: 38)
+            formula
+            if !enlarged {
+                Hairline().padding(.horizontal, 24)
                 if model.job == .reading {
-                    progress
+                    busy(L("Recognizing equation", "正在识别公式"))
                 } else {
                     editor
                 }
             }
-            .sheetSurface()
-            HStack(spacing: 10) {
-                captureButton
-                Spacer()
-                Menu {
-                    Picker("Copy as", selection: Binding(get: { model.format }, set: model.chooseFormat)) {
-                        ForEach(FormulaFormat.allCases) { Text($0.title).tag($0) }
-                    }.pickerStyle(.inline)
-                    Divider()
-                    Button("Copy MathML") { model.copy(mathML: true) }.disabled(!model.canExport)
-                    Button("Export Word Equation…", action: model.exportWord)
-                        .disabled(!WordExporter.available || !model.canExport)
-                } label: { Text(model.format.title).font(.system(size: 12, weight: .medium)) }
-                    .menuStyle(.borderlessButton).fixedSize().help("Copy format")
-                Button { model.copy() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: model.copied ? "checkmark" : "doc.on.doc")
-                        Text(model.copied ? "Copied" : "Copy")
-                    }.frame(minWidth: 70)
-                }
-                .buttonStyle(PanelButton(kind: model.copied ? .success : .primary))
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!model.copyReady)
-                .help("Copy \(model.format.title)  ⌘↩")
-            }
+            Hairline()
+            actions
         }
     }
 
-    private var preview: some View {
-        VStack(spacing: 2) {
-            HStack(spacing: 7) {
-                if model.source != nil, model.preview != nil {
-                    HStack(spacing: 1) {
-                        tab("Preview", original: false)
-                        tab("Original", original: true)
-                    }
-                    .padding(2).background(Ink.soft, in: RoundedRectangle(cornerRadius: 9))
-                } else {
-                    Label(model.source == nil ? "Preview" : "Original",
-                          systemImage: model.source == nil ? "function" : "photo").foregroundStyle(.secondary)
-                }
-                Spacer()
-                if let elapsed = model.elapsed {
-                    Text(model.readerName)
-                    Text("·")
-                    Text("\(elapsed, specifier: "%.2f") s").monospacedDigit()
-                } else if model.job == .reading {
-                    Text(model.reading.title)
-                }
+    private var formula: some View {
+        ZStack {
+            if !model.showOriginal, let image = model.preview?.ink {
+                Image(decorative: image, scale: 2).renderingMode(.template)
+                    .resizable().interpolation(.high).scaledToFit()
+                    .frame(maxWidth: max(92, CGFloat(image.width) * (enlarged ? 1.4 : 0.69)),
+                           maxHeight: max(50, CGFloat(image.height) * (enlarged ? 1.4 : 0.69)))
+                    .foregroundStyle(Ink.text).accessibilityLabel(model.latex)
+            } else if let source = model.source, model.showOriginal || model.preview == nil && !model.editing {
+                Image(decorative: source, scale: 1).resizable().interpolation(.high).scaledToFit()
+                    .accessibilityLabel(L("Original selection", "原始选区"))
+            } else {
+                let status = model.warning == nil ? L("Typesetting…", "正在排版…") : L("Preview unavailable", "无法预览")
+                Text(model.latex.isEmpty ? L("Enter LaTeX below", "在下方输入 LaTeX") : status)
+                    .font(Ink.roman(17)).foregroundStyle(Ink.quiet)
             }
-            .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
-            .padding(.horizontal, 12).frame(height: 30)
-            .padding(.top, 10)
-            GeometryReader { geometry in
-                ZStack {
-                    if !model.showOriginal, let image = model.preview?.ink {
-                        Image(decorative: image, scale: 2).renderingMode(.template)
-                            .resizable().interpolation(.high).scaledToFit()
-                            .frame(maxWidth: max(110, CGFloat(image.width) * 0.72),
-                                   maxHeight: max(60, CGFloat(image.height) * 0.72))
-                            .foregroundStyle(scheme == .dark ? Color.white : Color(red: 0.05, green: 0.06, blue: 0.14))
-                            .accessibilityLabel("Rendered formula")
-                    } else if let source = model.source {
-                        Image(decorative: source, scale: 1).resizable().interpolation(.high).scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
-                            .accessibilityLabel("Original selection")
-                    } else {
-                        Text(model.latex.isEmpty ? "Enter LaTeX below" : "Preview unavailable")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: geometry.size.width, height: geometry.size.height)
-            }
-            .padding(.horizontal, 22).padding(.top, 4).padding(.bottom, 15)
         }
-        .frame(height: model.error != nil ? 96 : model.warning != nil ? 132 : 160)
-        .background(GraphPaper()).compositingGroup()
-    }
-
-    private func tab(_ title: String, original: Bool) -> some View {
-        let selected = model.showOriginal == original
-        return Button {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.13)) { model.showOriginal = original }
-        } label: {
-            Text(title).font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                .foregroundStyle(selected ? Color.primary : .secondary)
-                .padding(.horizontal, 9).frame(height: 23)
-                .background {
-                    if selected {
-                        RoundedRectangle(cornerRadius: 7).fill(Ink.surface)
-                            .shadow(color: .black.opacity(0.11), radius: 1.3, y: 1)
-                    }
-                }.contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var progress: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Reading equation…").fontWeight(.medium)
-            }
-            Button("Cancel", action: model.cancelJob).buttonStyle(.link)
-        }
-        .frame(maxWidth: .infinity, minHeight: 72, maxHeight: .infinity)
+        .padding(.horizontal, 24).padding(.top, 3).padding(.bottom, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var editor: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 3) {
-                Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    .foregroundStyle(Ink.accent).fontWeight(.semibold)
-                Text("LaTeX").font(.system(size: 12, weight: .semibold)).padding(.leading, 3)
-                Spacer()
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 4) {
+                TeXMark(size: 17)
+                Spacer(minLength: 0)
                 if model.job == .retrying {
-                    ProgressView().controlSize(.mini)
-                    Text("Checking \(model.reading.title)…").font(.caption).foregroundStyle(.secondary)
-                    Button("Stop", action: model.cancelJob).buttonStyle(PanelButton(compact: true))
+                    ProgressView().controlSize(.small)
+                    Text(L("Checking \(model.reading.title)", "正在用 \(model.reading.title) 复核"))
+                        .font(.caption).foregroundStyle(Ink.quiet)
+                    Button(L("Stop", "停止"), action: model.cancelJob)
                 } else {
                     if model.alternate != nil {
-                        Button { model.switchResult() } label: {
-                            Label("Switch result", systemImage: "arrow.left.arrow.right")
-                        }.buttonStyle(PanelButton(compact: true))
+                        Button(L("Switch result", "切换结果"), systemImage: "arrow.left.arrow.right", action: model.switchResult)
                     }
                     if let source = model.source {
-                        HStack(spacing: 0) {
-                            Button { model.recognize(source, retry: true) } label: {
-                                Label("Retry", systemImage: "arrow.clockwise")
-                            }.buttonStyle(PanelButton(compact: true))
-                                .help("Retry with \(model.models.retry.title)")
-                            Menu {
-                                ForEach(model.models.installed, id: \.self) { reader in
-                                    Button(reader.title) { model.recognize(source, retry: true, with: reader) }
-                                }
-                                Divider()
-                                Button("Manage Models…") { model.page = .models }
-                            } label: {
-                                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 19, height: 23)
+                        Button(L("Retry", "重试"), systemImage: "arrow.clockwise") { model.recognize(source, retry: true) }
+                            .help(L("Retry with \(model.models.retry.title)", "用 \(model.models.retry.title) 重试"))
+                        let retryLabel = L("Retry with another model", "使用其他模型重试")
+                        Menu {
+                            ForEach(model.models.installed, id: \.self) { reader in
+                                Button(reader.title) { model.recognize(source, retry: true, with: reader) }
                             }
-                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                            .accessibilityLabel("Retry with another model").help("Retry with another model")
-                        }
+                            Divider()
+                            Button(L("Manage Models…", "管理模型…")) { model.page = .models }
+                        } label: {
+                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                                .frame(width: 20, height: 26).contentShape(Rectangle())
+                        }.inkMenu().accessibilityLabel(retryLabel).help(retryLabel)
                     }
                 }
-            }.frame(height: 26)
+            }.frame(height: 30)
             SourceEditor(text: Binding(get: { model.latex }, set: model.edit))
-                .frame(minHeight: 38, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 16).padding(.top, 9).padding(.bottom, 13)
+        .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 12)
+        .frame(height: model.error == nil && model.warning == nil ? 138 : 116)
+    }
+
+    private var copyLabel: String {
+        guard model.smartCopy.enabled, model.temporaryFormat == nil,
+              let app = model.copyApp, model.smartCopy.rule(for: app) != nil else { return model.format.title }
+        let short = app.name.replacingOccurrences(of: "Microsoft ", with: "")
+        let name = short.count > 12 ? String(short.prefix(11)) + "…" : short
+        return name + " · " + (model.format == .png ? "PNG" : model.format.title)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 14) {
+            capture(large: false)
+            Spacer()
+            Menu {
+                if model.smartCopy.enabled, let app = model.copyApp {
+                    Text(L("Smart Copy · \(app.name)", "智能复制 · \(app.name)"))
+                }
+                Picker(L("Copy as", "复制为"), selection: Binding(get: { model.format }, set: model.chooseFormat)) {
+                    ForEach(FormulaFormat.allCases) { option in
+                        Text(option.title).tag(option).disabled(!model.canCopy(option))
+                    }
+                }.pickerStyle(.inline)
+                if model.smartCopy.enabled {
+                    Divider()
+                    if let app = model.copyApp {
+                        Button(L("Remember \(model.format.title) for \(app.name)",
+                                 "在 \(app.name) 中始终使用 \(model.format.title)")) {
+                            model.setRule(model.format, for: app)
+                        }
+                    }
+                    if model.temporaryFormat != nil {
+                        Button(L("Use Smart Copy", "使用智能复制"), action: model.useAutomaticFormat)
+                    }
+                }
+                Divider()
+                Button(L("Export Word Equation…", "导出 Word 公式…"), systemImage: "doc.badge.arrow.up", action: model.exportWord)
+                    .disabled(!WordExporter.available || !model.canExport)
+            } label: {
+                HStack(spacing: 6) {
+                    Text(copyLabel)
+                    Image(systemName: "chevron.down").font(.system(size: 10))
+                }.font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+            }.inkMenu().accessibilityLabel(L("Copy format", "复制格式"))
+                .accessibilityValue(copyLabel)
+                .help(model.copyApp.map { L("Copy format for \($0.name)", "\($0.name) 的复制格式") }
+                      ?? L("Copy format", "复制格式"))
+            Button { model.copy() } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: model.copied ? "checkmark" : "doc.on.doc")
+                    Text(model.copied ? L("Copied", "已复制") : L("Copy", "复制"))
+                    if !model.copied { KeyHint(text: "⌘↩") }
+                }.frame(minWidth: 96)
+            }.buttonStyle(InkButton(kind: model.copied ? .success : .main))
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(!model.copyReady)
+        }.padding(.horizontal, 17).frame(height: 61).background(Ink.soft)
+    }
+
+    private func busy(_ text: String) -> some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text(text).foregroundStyle(Ink.quiet)
+            Button(L("Cancel", "取消"), action: model.cancelJob)
+        }.frame(maxWidth: .infinity, minHeight: 75)
+    }
+
+    private func notice(_ text: String, isError: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: isError ? "exclamationmark.circle" : "exclamationmark.triangle")
+            Text(text).font(.system(size: 12)).lineLimit(3).help(text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if isError && model.permissionDenied {
+                Button(L("Settings…", "打开系统设置…")) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+            if isError {
+                Button(action: model.dismissError) { Image(systemName: "xmark") }.accessibilityLabel(L("Dismiss", "关闭提示"))
+            }
+        }
+        .foregroundStyle(Ink.accent).padding(.vertical, 5).padding(.horizontal, 20)
+        .background(Ink.accent.opacity(0.065))
     }
 }

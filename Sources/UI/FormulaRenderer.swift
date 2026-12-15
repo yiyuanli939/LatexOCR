@@ -1,18 +1,16 @@
 import WebKit
 
 struct FormulaPreview {
-    let image: CGImage
     let mathML: String
     let ink: CGImage
 
     init(image: CGImage, mathML: String) {
-        self.image = image
         self.mathML = mathML
         ink = Self.isolateInk(image) ?? image
     }
 
     // WebKit snapshots include a white page. Use luminance as a stencil for
-    // display in both appearances. Verification still sees the original pixels.
+    // display in both appearances.
     private static func isolateInk(_ image: CGImage) -> CGImage? {
         let w = image.width, h = image.height
         let rect = CGRect(x: 0, y: 0, width: w, height: h)
@@ -39,32 +37,51 @@ enum PreviewError: LocalizedError {
     case unavailable, invalid
     var errorDescription: String? {
         switch self {
-        case .unavailable: return "Couldn’t load the local preview."
-        case .invalid: return "KaTeX couldn’t render this expression. Check the LaTeX before copying."
+        case .unavailable: return L("Couldn’t load the local preview.", "无法载入本地预览。")
+        case .invalid: return L("KaTeX couldn’t render this expression. Check the LaTeX before copying.",
+                                "KaTeX 无法显示此公式。请检查 LaTeX 源码后再复制。")
         }
     }
 }
 
-/// Render the same pixels used for both the preview and visual comparison.
+/// Produce a transparent preview and the matching MathML from the same render.
 /// Untrusted OCR text is passed as data, never interpolated into JavaScript.
 @MainActor
-final class FormulaRenderer {
+final class FormulaRenderer: NSObject, WKNavigationDelegate {
     private let view: WKWebView
+    private var generation = 0
+    private var needsReload = true
 
-    init() {
+    override init() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 512), configuration: configuration)
+        super.init()
+        view.navigationDelegate = self
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        needsReload = true
+    }
+
+    private func loadDocument() {
         if let url = Bundle.main.url(forResource: "preview", withExtension: "html", subdirectory: "KaTeX") {
+            needsReload = false
             view.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         }
     }
 
     func render(_ latex: String) async throws -> FormulaPreview {
+        try Task.checkCancellation()
+        generation &+= 1
+        let request = generation
+        if needsReload { loadDocument() }
         for _ in 0..<250 where view.isLoading {
             try await Task.sleep(for: .milliseconds(20))
         }
         try Task.checkCancellation()
+        guard generation == request else { throw CancellationError() }
+        guard !view.isLoading else { needsReload = true; throw PreviewError.unavailable }
         let result = try await view.callAsyncJavaScript("""
             if (typeof katex === 'undefined') return null;
             const element = document.getElementById('formula');
@@ -90,7 +107,8 @@ final class FormulaRenderer {
             };
             """, arguments: ["expression": latex], in: nil, contentWorld: .page)
         try Task.checkCancellation()
-        guard let values = result as? [String: Any] else { throw PreviewError.unavailable }
+        guard generation == request else { throw CancellationError() }
+        guard let values = result as? [String: Any] else { needsReload = true; throw PreviewError.unavailable }
         guard let width = values["width"] as? Double, let height = values["height"] as? Double,
               width > 1, height > 1, let mathML = values["mathML"] as? String
         else { throw PreviewError.invalid }
@@ -98,6 +116,8 @@ final class FormulaRenderer {
         config.rect = CGRect(x: 0, y: 0, width: width, height: height)
         config.afterScreenUpdates = true
         let snapshot = try await view.takeSnapshot(configuration: config)
+        try Task.checkCancellation()
+        guard generation == request else { throw CancellationError() }
         guard let image = snapshot.cgImage(forProposedRect: nil, context: nil, hints: nil)
         else { throw PreviewError.unavailable }
         return FormulaPreview(image: image, mathML: mathML)

@@ -2,8 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// Compares the layout of two monochrome expressions without requiring the
-/// same font, pixel density, margins or polarity. This score is useful to
-/// rank retries, not a probability that all symbols are correct.
+/// same font, pixel density, margins or polarity. Used only by fixture tests.
 enum VisualVerifier {
     static func similarity(source: CGImage, rendered: CGImage) -> Double? {
         guard let a = Ink(source), let b = Ink(rendered) else { return nil }

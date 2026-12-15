@@ -34,13 +34,12 @@ struct SourceEditor: NSViewRepresentable {
         editor.textContainer?.lineFragmentPadding = 0
         editor.drawsBackground = false
         editor.font = .monospacedSystemFont(ofSize: 13.5, weight: .regular)
-        editor.textColor = .labelColor
-        editor.insertionPointColor = .labelColor
+        editor.textColor = Ink.type
+        editor.insertionPointColor = Ink.tint
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3
         style.lineBreakMode = .byCharWrapping
         editor.defaultParagraphStyle = style
-        editor.setAccessibilityLabel("LaTeX source")
         editor.delegate = context.coordinator
         scroll.documentView = editor
         return scroll
@@ -48,6 +47,7 @@ struct SourceEditor: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let editor = scroll.documentView as? NSTextView else { return }
+        editor.setAccessibilityLabel(L("LaTeX source", "LaTeX 源码"))
         context.coordinator.text = $text
         if editor.string != text, !editor.hasMarkedText() {
             editor.string = text
@@ -79,9 +79,8 @@ struct SourceEditor: NSViewRepresentable {
             let range = NSRange(source.startIndex..., in: source)
             layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
             guard range.length < 32_000 else { return }
-            let commands = scheme == .dark ? NSColor(red: 0.74, green: 0.68, blue: 1, alpha: 1)
-                                          : NSColor(red: 0.34, green: 0.23, blue: 0.79, alpha: 1)
-            let number = scheme == .dark ? NSColor.systemTeal : NSColor(red: 0.0, green: 0.42, blue: 0.51, alpha: 1)
+            let commands = Ink.tint
+            let number = Ink.dynamic(0xA33D2D, 0xFFA483)
             for match in Self.syntax.matches(in: source, range: range) {
                 let color = match.range(at: 1).location != NSNotFound ? commands :
                     (match.range(at: 2).location != NSNotFound ? NSColor.secondaryLabelColor : number)

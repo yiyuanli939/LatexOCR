@@ -1,131 +1,136 @@
+import AppKit
+import CoreText
 import SwiftUI
 
+/// Semantic colors for the paper, letterpress and editorial marks. All
+/// surfaces are native view fills, so text and selection stay sharp at any scale.
 enum Ink {
-    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.68, green: 0.67, blue: 1, alpha: 1)
-            : NSColor(srgbRed: 0.29, green: 0.26, blue: 0.81, alpha: 1)
-    })
-    static let surface = Color(nsColor: .textBackgroundColor)
-    static let line = Color.primary.opacity(0.09)
-    static let soft = Color.primary.opacity(0.055)
+    static func dynamic(_ day: UInt32, _ night: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? night : day
+            return NSColor(srgbRed: CGFloat(hex >> 16) / 255,
+                           green: CGFloat(hex >> 8 & 255) / 255,
+                           blue: CGFloat(hex & 255) / 255, alpha: 1)
+        }
+    }
+    static let background = dynamic(0xFAF9F4, 0x181E1C)
+    static let paper = Color(nsColor: background)
+    static let type = dynamic(0x1C2724, 0xF3F1E6)
+    static let text = Color(nsColor: type)
+    static let quiet = Color(nsColor: dynamic(0x5E675F, 0xADB7AE))
+    static let soft = Color(nsColor: dynamic(0xF2F1EB, 0x202825))
+    static let tint = dynamic(0x205348, 0x9BCFBB)
+    static let jade = Color(nsColor: tint)
+    static let accent = Color(nsColor: dynamic(0xA73E2C, 0xF6997E))
+    static let line = text.opacity(0.15)
+    static let hover = text.opacity(0.06)
+    static let action = Color(nsColor: dynamic(0x1D3933, 0xD8EADF))
+    static let inverse = Color(nsColor: dynamic(0xFFFFF8, 0x142922))
+
+    /// Register the same Computer Modern-derived typeface the renderer uses,
+    /// scoped to this process. The app never installs fonts on the Mac.
+    private static let typeface: String = {
+        guard let url = Bundle.main.url(forResource: "KaTeX_Main-Regular", withExtension: "ttf",
+                                        subdirectory: "KaTeX/fonts"),
+              let provider = CGDataProvider(url: url as CFURL),
+              let font = CGFont(provider), let name = font.postScriptName else { return "TimesNewRomanPSMT" }
+        CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        return name as String
+    }()
+
+    static func roman(_ size: CGFloat) -> Font { .custom(L(typeface, "STSongti-SC-Regular"), fixedSize: size) }
+
+    // Keep the TeX wordmark's letter spacing and baselines independent of the UI language.
+    static func tex(_ size: CGFloat) -> Font { .custom(typeface, fixedSize: size) }
 }
 
-struct PanelButton: ButtonStyle {
-    enum Kind { case primary, secondary, quiet, success }
-    var kind: Kind = .quiet
-    var compact = false
+struct TeXMark: View {
+    let size: CGFloat
+    var full = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text("L")
+            Text("A").font(Ink.tex(size * 0.70)).offset(y: -size * 0.257)
+                .padding(.leading, -size * 0.338)
+            Text("T").padding(.leading, -size * 0.098)
+            Text("E").offset(y: size * 0.208).padding(.leading, -size * 0.025)
+            Text("X").padding(.leading, -size * 0.015)
+            if full {
+                Text("OCR").tracking(size * 0.024).font(Ink.tex(size * 0.75))
+                    .padding(.leading, size * 0.17).foregroundStyle(Ink.accent)
+            }
+        }
+        .font(Ink.tex(size)).foregroundStyle(Ink.text).fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(full ? "LaTeX OCR" : "LaTeX")
+    }
+}
+
+struct Hairline: View {
+    @Environment(\.displayScale) private var scale
+    @Environment(\.colorSchemeContrast) private var contrast
+    var body: some View {
+        Rectangle().fill(contrast == .increased ? Ink.quiet : Ink.line)
+            .frame(height: 1 / max(1, scale)).accessibilityHidden(true)
+    }
+}
+
+struct InkButton: ButtonStyle {
+    enum Kind { case main, tool, success }
+    var kind: Kind = .tool
+    var large = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Content(configuration: configuration, kind: kind, compact: compact)
+        Face(configuration: configuration, kind: kind, large: large)
     }
 
-    private struct Content: View {
+    private struct Face: View {
         let configuration: ButtonStyleConfiguration
         let kind: Kind
-        let compact: Bool
-        @Environment(\.isEnabled) var enabled
-        @Environment(\.accessibilityReduceMotion) var reduceMotion
-        @State private var over = false
-        private var filled: Bool { kind == .primary || kind == .success }
+        let large: Bool
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.accessibilityReduceMotion) private var reduced
+        @State private var hovering = false
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: compact ? 7 : 10, style: .continuous)
-            let colors = kind == .success
-                ? [Color(red: 0.06, green: 0.55, blue: 0.41), Color(red: 0.03, green: 0.45, blue: 0.35)]
-                : [Color(red: 0.40, green: 0.37, blue: 0.96), Color(red: 0.30, green: 0.26, blue: 0.82)]
+            let filled = kind != .tool
+            let face = kind == .success ? Ink.jade : Ink.action
+            let pressed = configuration.isPressed
             configuration.label
-                .font(.system(size: compact ? 12 : 13, weight: filled ? .semibold : .medium))
-                .foregroundStyle(filled ? Color.white : kind == .quiet && !over ? Color.secondary : Color.primary)
-                .padding(.horizontal, compact ? 7 : 12)
-                .frame(minHeight: compact ? 26 : 34)
+                .font(.system(size: large ? 14 : 12.5, weight: filled ? .semibold : .medium))
+                .foregroundStyle(filled ? Ink.inverse : hovering ? Ink.text : Ink.quiet)
+                .padding(.horizontal, filled ? (large ? 20 : 16) : 8)
+                .frame(minHeight: large ? 45 : filled ? 35 : 28)
                 .background {
-                    if filled {
-                        shape.fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-                            .shadow(color: colors[1].opacity(0.2), radius: 3, y: 2)
-                    } else if kind == .secondary {
-                        shape.fill(Ink.surface.opacity(0.83)).shadow(color: .black.opacity(0.045), radius: 1, y: 1)
-                    }
+                    RoundedRectangle(cornerRadius: large ? 8 : 6, style: .continuous)
+                        .fill(filled ? face.opacity(pressed ? 0.8 : hovering ? 0.91 : 1) :
+                                pressed ? Ink.text.opacity(0.13) : hovering ? Ink.hover : Color.clear)
                 }
-                .overlay(shape.strokeBorder(filled ? Color.black.opacity(0.09) : kind == .secondary ? Ink.line : .clear))
-                .background(shape.fill(over && !filled ? Ink.soft : Color.clear))
-                .overlay(shape.fill(configuration.isPressed ? Color.black.opacity(0.10) :
-                                     (over && filled ? Color.white.opacity(0.08) : .clear)))
-                .contentShape(shape)
-                .opacity(enabled ? 1 : 0.43)
-                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
-                .onHover { over = $0 }
+                .contentShape(Rectangle()).opacity(enabled ? 1 : 0.43)
+                .animation(reduced ? nil : .easeOut(duration: 0.10), value: hovering)
+                .onHover { hovering = $0 }
         }
     }
 }
 
-struct GraphPaper: View {
-    @Environment(\.colorScheme) private var scheme
+struct KeyHint: View {
+    let text: String
     var body: some View {
-        ZStack {
-            Ink.surface
-            LinearGradient(colors: [Ink.accent.opacity(scheme == .dark ? 0.12 : 0.052),
-                                    Ink.accent.opacity(0.012)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            Canvas { context, size in
-                var dots = Path()
-                for x in stride(from: CGFloat(7), to: size.width, by: 14) {
-                    for y in stride(from: CGFloat(7), to: size.height, by: 14) {
-                        dots.addEllipse(in: CGRect(x: x, y: y, width: 1.3, height: 1.3))
-                    }
-                }
-                context.fill(dots, with: .color(Ink.accent.opacity(0.21)))
-            }
-            .mask(RadialGradient(colors: [.clear, .black], center: .center, startRadius: 62, endRadius: 225))
-        }.allowsHitTesting(false)
-    }
-}
-
-struct CaptureArtwork: View {
-    var body: some View {
-        ZStack {
-            GraphPaper()
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Ink.accent.opacity(0.045))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Ink.accent.opacity(0.30), lineWidth: 1))
-                HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text("e").italic()
-                    Text("iπ").italic().font(.custom("Times New Roman", size: 20)).baselineOffset(16)
-                    Text(" + 1 = 0")
-                }
-                .font(.custom("Times New Roman", size: 34))
-                .foregroundStyle(.primary)
-                .accessibilityLabel("Euler’s identity")
-                ForEach(0..<4, id: \.self) { i in
-                    Path { path in
-                        path.move(to: CGPoint(x: 0, y: 15))
-                        path.addLine(to: CGPoint(x: 0, y: 8))
-                        path.addQuadCurve(to: CGPoint(x: 8, y: 0), control: .zero)
-                        path.addLine(to: CGPoint(x: 15, y: 0))
-                    }
-                    .stroke(Ink.accent, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
-                    .scaleEffect(x: i.isMultiple(of: 2) ? 1 : -1, y: i < 2 ? 1 : -1)
-                }
-            }
-            .frame(width: 184, height: 74)
-            .overlay(alignment: .bottomTrailing) {
-                Image(systemName: "cursorarrow")
-                    .font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(Ink.accent)
-                    .shadow(color: Ink.surface, radius: 1)
-                    .offset(x: 13, y: 17)
-            }
-        }
-        .accessibilityHidden(true)
+        Text(text).font(.system(size: 12, weight: .medium)).fixedSize()
+            .padding(.horizontal, 5).frame(height: 21)
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.primary.opacity(0.26)))
+            .accessibilityHidden(true)
     }
 }
 
 extension View {
-    func sheetSurface() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return background(Ink.surface).clipShape(shape)
-            .overlay(shape.strokeBorder(Ink.line))
-            .shadow(color: Color.black.opacity(0.042), radius: 4, y: 2)
+    func inkMenu() -> some View {
+        menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(Ink.quiet)
+    }
+
+    func inkCaption() -> some View {
+        font(.system(size: 10.5, weight: .semibold)).tracking(1.15)
+            .textCase(.uppercase).foregroundStyle(Ink.quiet)
     }
 }

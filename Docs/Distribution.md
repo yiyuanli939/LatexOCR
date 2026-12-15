@@ -13,6 +13,6 @@ Tools/package-release.sh /path/to/LatexOCR.app
 
 The script creates a ZIP, unpacks it, checks the signature, validates the stapled ticket and runs a Gatekeeper assessment. It places the verified ZIP and SHA-256 checksum under `dist/`. Test a fresh copy of that ZIP with a sample equation before attaching both files to the GitHub release for the matching tag.
 
-After downloading both files from GitHub into the same directory, check the archive with `shasum -a 256 -c LatexOCR-0.2.0-macOS-arm64.zip.sha256`, substituting the version you downloaded.
+After downloading both files from GitHub into the same directory, check the archive with `shasum -a 256 -c LatexOCR-0.6.1-macOS-arm64.zip.sha256`, substituting the version you downloaded.
 
 For details, see [Apple’s notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).

@@ -3,19 +3,65 @@ import Foundation
 import ImageIO
 
 enum ImagePreprocessor {
+    private static let maxEncodedBytes = 256 * 1024 * 1024
+    private static let maxEdge = 32_768
+    private static let maxPixels = 64_000_000
+    private static let thumbnailEdge = 4096
+
+    // A thumbnail size alone does not bound the work a decoder may do on the
+    // original image. Reject extreme dimensions before allocating a bitmap.
+    static func validateDimensions(width: Int, height: Int) throws {
+        guard width > 0, height > 0 else { throw RecognitionError.invalidImage }
+        guard max(width, height) <= maxEdge, width <= maxPixels / height else {
+            throw RecognitionError.imageTooLarge
+        }
+    }
+
     /// Apply EXIF orientation and bound decoding for large photos.
     static func read(_ url: URL) throws -> CGImage {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        try Task.checkCancellation()
+        guard url.isFileURL else { throw RecognitionError.invalidImage }
+        let file = url.resolvingSymlinksInPath()
+        guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              info.isRegularFile == true, let size = info.fileSize, size > 0 else {
+            throw RecognitionError.invalidImage
+        }
+        guard size <= maxEncodedBytes else { throw RecognitionError.imageTooLarge }
+        return try thumbnail(CGImageSourceCreateWithURL(file as CFURL, nil))
+    }
+
+    /// Clipboard rasters use the same bounded decoder as files. Creating an
+    /// NSImage first can decode an entire high-resolution TIFF unnecessarily.
+    static func read(_ data: Data) throws -> CGImage {
+        try Task.checkCancellation()
+        guard !data.isEmpty else { throw RecognitionError.invalidImage }
+        guard data.count <= maxEncodedBytes else { throw RecognitionError.imageTooLarge }
+        return try thumbnail(CGImageSourceCreateWithData(data as CFData, nil))
+    }
+
+    private static func thumbnail(_ source: CGImageSource?) throws -> CGImage {
+        guard let source, CGImageSourceGetCount(source) > 0 else { throw RecognitionError.invalidImage }
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? Int,
+           let height = properties[kCGImagePropertyPixelHeight] as? Int {
+            try validateDimensions(width: width, height: height)
+        }
+        try Task.checkCancellation()
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 4096
+                kCGImageSourceThumbnailMaxPixelSize: thumbnailEdge
               ] as CFDictionary) else { throw RecognitionError.invalidImage }
+        try Task.checkCancellation()
+        guard max(image.width, image.height) <= thumbnailEdge else { throw RecognitionError.imageTooLarge }
         return image
     }
 
     /// Normalize the border to white, keep antialiasing, and leave space around scripts.
     static func prepare(_ image: CGImage, detailed: Bool = false) throws -> CGImage {
+        try Task.checkCancellation()
+        try validateDimensions(width: image.width, height: image.height)
         let w = CGFloat(image.width), h = CGFloat(image.height)
         guard w >= 4, h >= 4 else { throw RecognitionError.invalidImage }
         let scale = min(detailed ? 4 : 3, max(1, (detailed ? 224 : 128) / h),
@@ -34,6 +80,7 @@ enum ImagePreprocessor {
         ctx.fill(CGRect(x: 0, y: 0, width: stride, height: height + 2 * pad))
         ctx.interpolationQuality = .high
         ctx.draw(image, in: CGRect(x: pad, y: pad, width: width, height: height))
+        try Task.checkCancellation()
         var border = [UInt8]()
         for x in pad..<(width + pad) {
             border.append(bytes[pad * stride + x])
@@ -47,6 +94,7 @@ enum ImagePreprocessor {
         let dark = background < 128
         var ink = 0
         for y in pad..<(height + pad) {
+            if y.isMultiple(of: 64) { try Task.checkCancellation() }
             for x in pad..<(width + pad) {
                 let i = y * stride + x
                 let contrast = dark ? Int(bytes[i]) - background : background - Int(bytes[i])

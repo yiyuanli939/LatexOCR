@@ -120,8 +120,8 @@ final class VerificationTests: XCTestCase {
         XCTAssertEqual(FormulaFormat.latex.format(latex), latex)
         XCTAssertEqual(FormulaFormat.inline.format(latex), "$\\sqrt{x}$")
         XCTAssertEqual(FormulaFormat.display.format(latex), "$$\n\\sqrt{x}\n$$")
-        for format in FormulaFormat.allCases {
-            XCTAssertEqual(FormulaCleaner.clean(format.format(latex)), latex)
+        for format in [FormulaFormat.latex, .inline, .display] {
+            XCTAssertEqual(FormulaCleaner.clean(format.format(latex) ?? ""), latex)
         }
     }
 

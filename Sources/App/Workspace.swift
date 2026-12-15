@@ -6,26 +6,49 @@ import UniformTypeIdentifiers
 @MainActor
 final class Workspace: ObservableObject {
     enum Page { case formula, settings, models, history }
-    enum Job: Equatable { case downloading, reading, retrying }
+    enum Job: Equatable { case downloading, importing, reading, retrying }
     struct Candidate {
         let latex: String
         let preview: FormulaPreview?
-        let warning: String?
-        let similarity: Double?
         let reader: ModelStore.Model?
+        private let message: (() -> String?)?
+        var warning: String? { message?() }
+
+        init(latex: String, preview: FormulaPreview?, warning: @escaping @autoclosure () -> String?,
+             reader: ModelStore.Model?) {
+            self.latex = latex
+            self.preview = preview
+            self.reader = reader
+            // Retain a translation only for results that actually need one.
+            message = warning() == nil ? nil : warning
+        }
 
         func preferred(over other: Candidate) -> Bool {
-            if (warning == nil) != (other.warning == nil) { return warning == nil }
-            return (similarity ?? 0) > (other.similarity ?? 0) + 0.05
+            // A clean primary result wins ties regardless of typesetting.
+            warning == nil && other.warning != nil
         }
     }
 
     typealias Model = ModelStore.Model
-    private var engines: [Model: RecognitionEngine] = [:]
-    private lazy var renderer = FormulaRenderer()
+    private let residency = ModelResidency()
+    private var renderer: FormulaRenderer?
+    private var pipeline: Task<Void, Never>?
+    private var releaseAfterRead = false
+    private var operationID = UUID()
+    private var downloadID = UUID()
+    var retainedReader: Model? { residency.retained }
+    @Published var lifetime: ModelResidency.Interval {
+        didSet {
+            defaults.set(lifetime.rawValue, forKey: "modelLifetime")
+            if job == nil { residency.idle(lifetime) }
+        }
+    }
+    @Published var atStart = false
+    @Published var panelVisible = true
+    @Published private(set) var verifiedModel: Model?
+    @Published private(set) var verifying = false
     private let capture = RegionCapture()
     private var jobTask: Task<Void, Never>?
-    private var warmTask: Task<Void, Never>?
     private var editTask: Task<Void, Never>?
     private var selectionTask: Task<Void, Never>?
     private let clipboard: NSPasteboard
@@ -35,19 +58,30 @@ final class Workspace: ObservableObject {
     var placeResult: (CGRect) -> Void = { _ in }
     var didCopyCapture: () -> Void = {}
 
+    var languageChanged: () -> Void = {}
+    @Published var language: AppLanguage {
+        didSet {
+            guard language != oldValue else { return }
+            defaults.set(language.rawValue, forKey: "interfaceLanguage")
+            language.activate()
+            if warning != nil { warning = current?.warning ?? tooLongMessage }
+            languageChanged()
+        }
+    }
     @Published var page: Page = .formula
     @Published private(set) var job: Job?
     @Published private(set) var progress: Double = 0
     @Published private(set) var models: ModelSelection
     var ready: Bool { !models.installed.isEmpty }
-    @Published private(set) var downloading: Model = .glm
-    @Published private(set) var reading: Model = .glm
+    @Published private(set) var downloading: Model = .preferred
+    @Published private(set) var reading: Model = .preferred
     @Published private(set) var editing = false
     @Published private(set) var source: CGImage?
     @Published private(set) var preview: FormulaPreview?
     @Published private(set) var latex = ""
     @Published private(set) var warning: String?
-    @Published private(set) var error: String?
+    @Published private var errorMessage: (() -> String)?
+    var error: String? { errorMessage?() }
     @Published private(set) var permissionDenied = false
     @Published private(set) var copied = false
     @Published private(set) var elapsed: TimeInterval?
@@ -56,14 +90,17 @@ final class Workspace: ObservableObject {
     @Published private(set) var conflict = false
     @Published private(set) var alternate: Candidate?
     @Published var showOriginal = false
-    @Published var format: FormulaFormat {
-        didSet {
-            defaults.set(format.rawValue, forKey: "format")
-            copied = false
-        }
-    }
+    @Published private(set) var smartCopy: SmartCopy
+    @Published private(set) var copyApp: CopyApp?
+    @Published private(set) var temporaryFormat: FormulaFormat?
+    private var activeApp: CopyApp?
+    private var switchDeadline: ContinuousClock.Instant?
+    var format: FormulaFormat { temporaryFormat ?? smartCopy.format(for: copyApp) }
     @Published var autoCopy: Bool {
-        didSet { defaults.set(autoCopy, forKey: "autoCopy") }
+        didSet {
+            if !autoCopy { switchDeadline = nil }
+            defaults.set(autoCopy, forKey: "autoCopy")
+        }
     }
     @Published var keepHistory: Bool {
         didSet {
@@ -80,8 +117,16 @@ final class Workspace: ObservableObject {
     private var checking = false
     private var copiedStamp: Int?
     private var current: Candidate?
-    var readerName: String { current?.reader?.title ?? "Edited" }
-    var copyReady: Bool { !latex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var readerName: String { current?.reader?.title ?? (editing ? L("Edited", "已编辑") : reading.title) }
+    var copyReady: Bool { canCopy(format) }
+    func canCopy(_ choice: FormulaFormat) -> Bool {
+        guard !latex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        switch choice {
+        case .latex, .inline, .display: return true
+        case .mathML: return canExport
+        case .png: return current?.preview != nil
+        }
+    }
     var hasResult: Bool { source != nil || editing }
     var canExport: Bool { current?.preview?.mathML.isEmpty == false }
 
@@ -90,13 +135,15 @@ final class Workspace: ObservableObject {
         self.clipboard = clipboard
         self.defaults = defaults
         self.history = history
+        language = .preference(in: defaults)
+        lifetime = ModelResidency.Interval(rawValue: defaults.object(forKey: "modelLifetime") as? Int ?? 120) ?? .short
         models = ModelSelection(defaults: defaults,
                                 installed: Model.allCases.filter { ModelStore(model: $0).installed })
         autoCopy = defaults.object(forKey: "autoCopy") as? Bool ?? true
         autoRetry = defaults.object(forKey: "autoRetry") as? Bool ?? true
         hideAfterCopy = defaults.bool(forKey: "hideAfterCopy")
         keepHistory = defaults.bool(forKey: "keepHistory")
-        format = FormulaFormat(rawValue: defaults.string(forKey: "format") ?? "") ?? .latex
+        smartCopy = SmartCopy(defaults: defaults)
     }
 
     func refreshShortcut() {
@@ -109,42 +156,63 @@ final class Workspace: ObservableObject {
     }
 
     func selectPrimary(_ model: Model) {
-        guard job == nil else { return }
+        guard job == nil, model != models.primary, models.installed.contains(model) else { return }
+        releaseMemory()
         models.selectPrimary(model)
-        trimEngines()
-        warmUp()
+        if lifetime == .always { warmUp() }
     }
 
     func selectRetry(_ model: Model) {
         guard job == nil else { return }
         models.selectRetry(model)
-        trimEngines()
     }
 
-    private func trimEngines() {
-        engines = engines.filter { $0.key == models.primary || $0.key == models.retry }
-    }
-
-    private func engine(for model: Model) -> RecognitionEngine {
-        if let existing = engines[model] { return existing }
-        let reader = RecognitionEngine(store: ModelStore(model: model))
-        if model == models.primary || model == models.retry {
-            engines[model] = reader
+    /// A cancelled Metal task may still be draining its command buffer. Chain
+    /// jobs across readers too, so rapid retries do not stack model loads.
+    private func schedule(_ action: @escaping @MainActor () async -> Void) {
+        let previous = pipeline
+        previous?.cancel()
+        let id = UUID()
+        operationID = id
+        pipeline = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            if !Task.isCancelled { await action() }
+            guard self.operationID == id else { return }
+            self.pipeline = nil
+            if self.releaseAfterRead {
+                self.releaseAfterRead = false
+                self.releaseMemory()
+            } else {
+                self.residency.idle(self.lifetime)
+            }
         }
-        return reader
+    }
+
+    func releaseMemory() {
+        if job == .reading || job == .retrying {
+            releaseAfterRead = true
+            return
+        }
+        pipeline?.cancel()
+        residency.release()
+        ModelResidency.recycle()
+        if editTask == nil { renderer = nil }
     }
 
     func warmUp() {
-        guard ready else { return }
-        _ = renderer
-        let engine = engine(for: models.primary)
-        warmTask?.cancel()
-        warmTask = Task(priority: .utility) {
+        // In per-read mode priming would immediately unload the model while
+        // the user drags, then load it a second time on mouse-up.
+        guard ready, job == nil, lifetime != .immediate else { return }
+        let selected = models.primary
+        schedule { [weak self] in
+            guard let self else { return }
+            let engine = self.residency.borrow(selected, primary: selected)
             do {
                 try await engine.load()
-                if job == nil { await engine.prime() }
+                if !Task.isCancelled { await engine.prime() }
             } catch {
-                if !Task.isCancelled && models.primary == engine.store.model { self.error = error.localizedDescription }
+                if !Task.isCancelled && self.models.primary == selected { self.errorMessage = { error.localizedDescription } }
             }
         }
     }
@@ -152,43 +220,57 @@ final class Workspace: ObservableObject {
     func install(_ model: Model) {
         guard job == nil else { return }
         let target = ModelStore(model: model)
+        let id = UUID()
+        downloadID = id
+        verifiedModel = nil
+        verifying = target.installed
+        let old = pipeline
+        if model == models.primary { releaseMemory() }
         downloading = target.model
         progress = 0
-        error = nil
+        errorMessage = nil
         job = .downloading
+        let report: @Sendable (Double) -> Void = { [weak self] value in
+            Task { @MainActor [weak self] in
+                guard let self, self.job == .downloading, self.downloadID == id else { return }
+                self.progress = max(self.progress, min(value, 1))
+            }
+        }
         jobTask = Task {
+            await old?.value
             do {
-                try await target.download { [weak self] value in
-                    Task { @MainActor in
-                        if self?.job == .downloading && self?.downloading == model { self?.progress = value }
-                    }
-                }
+                try Task.checkCancellation()
+                try await target.download(progress: report)
                 try Task.checkCancellation()
                 guard target.installed else { throw RecognitionError.missingModel }
                 let firstInstall = !ready
                 models.didInstall(model)
-                engines[model] = nil
+                verifiedModel = model
                 if firstInstall { page = .formula }
-                if model == models.primary { warmUp() }
+                if model == models.primary && lifetime == .always { job = nil; warmUp() }
             } catch {
                 if Task.isCancelled { return }
-                self.error = error.localizedDescription
+                self.errorMessage = { error.localizedDescription }
             }
             job = nil
         }
     }
 
     func snip() {
+        guard NSApp.modalWindow == nil else { return }
         guard ready, job != .downloading else { page = .formula; showWindow(true); return }
         if let selectionTask { selectionTask.cancel(); capture.cancel(); return }
         cancelJob()
+        switchDeadline = nil
+        let stamp = clipboard.changeCount
         let wasVisible = hideWindow()
+        warmUp()
         selectionTask = Task {
             defer { selectionTask = nil }
             do {
                 if let image = try await capture.select(), !Task.isCancelled {
                     if let rect = capture.lastScreenRect { placeResult(rect) }
-                    recognize(image, fromCapture: true)
+                    recognize(image, fromCapture: true, clipboardAtStart: stamp)
                 } else if wasVisible { showWindow(false) }
             } catch {
                 if Task.isCancelled {
@@ -207,37 +289,78 @@ final class Workspace: ObservableObject {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         NSApp.activate(ignoringOtherApps: true)
-        if panel.runModal() == .OK, let url = panel.url {
-            do { recognize(try ImagePreprocessor.read(url)) }
-            catch { showError(error.localizedDescription) }
+        if panel.runModal() == .OK, let url = panel.url { openImage(url) }
+    }
+
+    func openImage(_ url: URL) {
+        guard url.isFileURL else { return }
+        loadImage { try ImagePreprocessor.read(url) }
+    }
+
+    private func loadImage(_ decode: @escaping @Sendable () throws -> CGImage) {
+        guard ready, job != .downloading else { page = .formula; showWindow(true); return }
+        cancelJob()
+        switchDeadline = nil
+        let stamp = clipboard.changeCount
+        page = .formula
+        dismissError()
+        job = .importing
+        showWindow(true)
+        jobTask = Task {
+            let loading = Task.detached(priority: .userInitiated, operation: decode)
+            do {
+                let image = try await withTaskCancellationHandler {
+                    try await loading.value
+                } onCancel: { loading.cancel() }
+                try Task.checkCancellation()
+                job = nil
+                jobTask = nil
+                recognize(image, clipboardAtStart: stamp)
+            } catch {
+                guard !Task.isCancelled else { return }
+                job = nil
+                showError(error.localizedDescription)
+            }
         }
     }
 
     func pasteImage() {
         guard ready, job != .downloading else { page = .formula; showWindow(true); return }
-        guard let image = NSImage(pasteboard: clipboard),
-              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        else { showError("Copy an image to the clipboard first."); return }
-        recognize(cg)
+        let types: [NSPasteboard.PasteboardType] = [.png, .tiff, .init("public.jpeg"),
+                                                     .init("public.heic"), .init("com.compuserve.gif")]
+        if let type = clipboard.availableType(from: types), let data = clipboard.data(forType: type) {
+            loadImage { try ImagePreprocessor.read(data) }
+        } else if let path = clipboard.string(forType: .fileURL),
+                  let url = URL(string: path), url.isFileURL {
+            openImage(url)
+        } else {
+            showError(L("Copy an image to the clipboard first.", "请先复制一张图像。"))
+        }
     }
 
     func exportWord() {
         guard let mathML = current?.preview?.mathML, !mathML.isEmpty else { return }
         let dialog = NSSavePanel()
-        dialog.nameFieldStringValue = "Equation.docx"
+        dialog.nameFieldStringValue = L("Equation.docx", "公式.docx")
         dialog.allowedContentTypes = [UTType(filenameExtension: "docx") ?? .data]
         NSApp.activate(ignoringOtherApps: true)
         guard dialog.runModal() == .OK, let url = dialog.url else { return }
-        do { try WordExporter.export(mathML: mathML, to: url) }
-        catch { showError(error.localizedDescription) }
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try WordExporter.export(mathML: mathML, to: url)
+                }.value
+            } catch { showError(error.localizedDescription) }
+        }
     }
 
     func dismissError() {
-        error = nil
+        errorMessage = nil
         permissionDenied = false
     }
 
     func cancelJob() {
+        pipeline?.cancel()
         jobTask?.cancel()
         jobTask = nil
         checking = false
@@ -245,20 +368,25 @@ final class Workspace: ObservableObject {
         job = nil
     }
 
-    private func showError(_ message: String, permission: Bool = false) {
+    private func showError(_ message: @escaping @autoclosure () -> String, permission: Bool = false) {
         page = .formula
-        error = message
+        errorMessage = message
         permissionDenied = permission
         showWindow(true)
     }
 
-    func recognize(_ image: CGImage, retry: Bool = false, with override: Model? = nil, fromCapture: Bool = false) {
-        warmTask?.cancel()
+    func recognize(_ image: CGImage, retry: Bool = false, with override: Model? = nil, fromCapture: Bool = false,
+                   clipboardAtStart: Int? = nil) {
+        guard job != .downloading else { return }
+        atStart = false
         cancelJob()
         editTask?.cancel()
+        editTask = nil
         dismissError()
         page = .formula
+        switchDeadline = nil
         if !retry {
+            beginCopyContext()
             editing = false
             source = image
             latex = ""
@@ -273,16 +401,16 @@ final class Workspace: ObservableObject {
         let selected = override ?? (retry ? models.retry : models.primary)
         reading = selected
         job = retry ? .retrying : .reading
-        let clipboardStamp = clipboard.changeCount
+        let clipboardStamp = clipboardAtStart ?? clipboard.changeCount
         showWindow(false)
-        jobTask = Task {
+        schedule { [self] in
             let start = CFAbsoluteTimeGetCurrent()
             do {
                 var best = try await read(image, model: selected, retry: retry)
                 try Task.checkCancellation()
                 if retry {
                     if current?.latex != best.latex { alternate = current }
-                } else if autoRetry && Self.needsSecondRead(best) {
+                } else if autoRetry && !releaseAfterRead && Self.needsSecondRead(best) {
                     // Keep the first response usable while a second model is loading.
                     apply(best)
                     elapsed = CFAbsoluteTimeGetCurrent() - start
@@ -303,7 +431,10 @@ final class Workspace: ObservableObject {
                 job = nil
                 if warning == nil {
                     if autoCopy && !retry && clipboard.changeCount == clipboardStamp {
-                        copy()
+                        writeClipboard(format, expected: clipboardStamp)
+                        if copied && smartCopy.enabled && smartCopy.followSwitch && temporaryFormat == nil {
+                            switchDeadline = .now.advanced(by: .seconds(30))
+                        }
                         if copied && fromCapture && hideAfterCopy { didCopyCapture() }
                     }
                     else if keepHistory { record() }
@@ -312,35 +443,38 @@ final class Workspace: ObservableObject {
                 guard !Task.isCancelled else { return }
                 checking = false
                 job = nil
-                self.error = error.localizedDescription
+                self.errorMessage = { error.localizedDescription }
             }
         }
     }
 
     static func needsSecondRead(_ candidate: Candidate) -> Bool {
-        !FormulaCleaner.looksLikeProse(candidate.latex) &&
-            (candidate.warning != nil || (candidate.similarity ?? 1) < 0.70)
+        candidate.warning != nil && !FormulaCleaner.looksLikeProse(candidate.latex)
     }
 
     private func read(_ image: CGImage, model: Model, retry: Bool) async throws -> Candidate {
         reading = model
         let detailed = retry ? (!model.prefersDetailed || model != models.primary) : model.prefersDetailed
-        let text = try await engine(for: model).recognize(image, detailed: detailed)
+        let text = try await residency.borrow(model, primary: models.primary).recognize(image, detailed: detailed)
         try Task.checkCancellation()
-        return await evaluate(text, image: image, reader: model)
+        return await evaluate(text, reader: model)
     }
 
-    private func evaluate(_ text: String, image: CGImage?, reader: ModelStore.Model? = nil) async -> Candidate {
+    private func evaluate(_ text: String, reader: ModelStore.Model? = nil) async -> Candidate {
         let prose = reader != nil && FormulaCleaner.looksLikeProse(text)
-        let check = FormulaCleaner.warning(for: text) ??
-            (prose ? "This looks like text. Try selecting only the equation." : nil)
+        func check() -> String? {
+            FormulaCleaner.warning(for: text) ??
+                (prose ? L("This looks like text. Try selecting only the equation.", "选区中可能有正文。请只框选公式。") : nil)
+        }
         do {
-            let rendered = try await renderer.render(text)
-            let similarity = image.flatMap { VisualVerifier.similarity(source: $0, rendered: rendered.image) }
-            return Candidate(latex: text, preview: rendered, warning: check, similarity: similarity, reader: reader)
+            try Task.checkCancellation()
+            let view = renderer ?? FormulaRenderer()
+            renderer = view
+            let rendered = try await view.render(text)
+            try Task.checkCancellation()
+            return Candidate(latex: text, preview: rendered, warning: check(), reader: reader)
         } catch {
-            return Candidate(latex: text, preview: nil, warning: check ?? error.localizedDescription,
-                             similarity: nil, reader: reader)
+            return Candidate(latex: text, preview: nil, warning: check() ?? error.localizedDescription, reader: reader)
         }
     }
 
@@ -349,9 +483,6 @@ final class Workspace: ObservableObject {
         latex = candidate.latex
         preview = candidate.preview
         warning = candidate.warning
-        if warning == nil, let similarity = candidate.similarity, similarity < 0.55 {
-            warning = "Check the original. The layout looks different."
-        }
         copied = false
         showOriginal = candidate.reader != nil && FormulaCleaner.looksLikeProse(candidate.latex)
     }
@@ -359,14 +490,21 @@ final class Workspace: ObservableObject {
     func switchResult() {
         guard let alternate else { return }
         if job == .retrying { cancelJob() }
+        switchDeadline = nil
         self.alternate = current
         apply(alternate)
         elapsed = nil
     }
 
+    private var tooLongMessage: String {
+        L("This expression is too long for preview and history. You can still copy the source.", "公式过长，无法预览或保存到历史记录。仍可复制源码。")
+    }
+
     func edit(_ text: String) {
+        switchDeadline = nil
         if job == .retrying { cancelJob() }
         editTask?.cancel()
+        editTask = nil
         editing = true
         latex = text
         alternate = nil
@@ -377,55 +515,166 @@ final class Workspace: ObservableObject {
         warning = nil
         copied = false
         guard !text.isEmpty else { return }
+        guard text.utf16.count <= FormulaHistory.maxLength else {
+            preview = nil
+            warning = tooLongMessage
+            return
+        }
         editTask = Task {
             do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
-            let value = await evaluate(text, image: nil)
+            let value = await evaluate(text)
             guard !Task.isCancelled else { return }
+            editTask = nil
+            let wasCopied = copied
             apply(value)
+            copied = wasCopied && clipboard.changeCount == copiedStamp
         }
     }
 
+    private func beginCopyContext() {
+        switchDeadline = nil
+        temporaryFormat = nil
+        copyApp = smartCopy.enabled ? activeApp : nil
+        copied = false
+    }
+
+    /// Called only when another regular application becomes active. Never
+    /// read clipboard contents or keep an application history.
+    func applicationActivated(_ app: CopyApp, now: ContinuousClock.Instant = .now) {
+        guard smartCopy.enabled else { return }
+        activeApp = app
+        guard app.id != copyApp?.id, temporaryFormat == nil,
+              smartCopy.followSwitch else { return }
+
+        if job == .reading || checking {
+            copyApp = app
+            return
+        }
+        guard let deadline = switchDeadline else { return }
+        // The first destination gets one chance to adapt a fresh auto-copy.
+        // A later switch can never rewrite an old result.
+        switchDeadline = nil
+        guard now < deadline, autoCopy, copied, job == nil, warning == nil,
+              let stamp = copiedStamp, stamp == clipboard.changeCount else {
+            refreshCopyState()
+            return
+        }
+        let previous = format
+        copyApp = app
+        if previous != format {
+            writeClipboard(format, expected: stamp)
+        }
+    }
+
+    func setSmartCopy(_ enabled: Bool) {
+        guard smartCopy.enabled != enabled else { return }
+        smartCopy.enabled = enabled
+        if !enabled { activeApp = nil }
+        beginCopyContext()
+    }
+
+    func setFollowSwitch(_ enabled: Bool) {
+        switchDeadline = nil
+        smartCopy.followSwitch = enabled
+    }
+
+    func setDefaultFormat(_ value: FormulaFormat) {
+        let previous = format
+        smartCopy.fallback = value
+        preferenceChanged(from: previous)
+    }
+
+    func setRule(_ value: FormulaFormat?, for app: CopyApp) {
+        let previous = format
+        smartCopy.set(value, for: app)
+        if app.id == copyApp?.id { temporaryFormat = nil }
+        preferenceChanged(from: previous)
+    }
+
+    func resetRule(for app: CopyApp) {
+        let previous = format
+        smartCopy.reset(app)
+        if app.id == copyApp?.id { temporaryFormat = nil }
+        preferenceChanged(from: previous)
+    }
+
+    private func preferenceChanged(from previous: FormulaFormat) {
+        // A settings change should never take ownership of the clipboard.
+        switchDeadline = nil
+        if previous != format { copied = false }
+    }
+
     func copy(mathML: Bool = false) {
-        guard copyReady else { return }
+        let choice: FormulaFormat = mathML ? .mathML : format
+        guard canCopy(choice) else { return }
         if job == .retrying { cancelJob() }
-        let value = mathML ? (current?.preview?.mathML ?? "") : format.format(latex)
-        guard !value.isEmpty else { return }
+        switchDeadline = nil
+        if mathML { temporaryFormat = .mathML }
+        writeClipboard(choice)
+    }
+
+    private func writeClipboard(_ choice: FormulaFormat, expected: Int? = nil) {
+        copied = false
+        guard let item = choice.pasteboardItem(latex: latex, preview: current?.preview) else {
+            errorMessage = { L("Couldn’t prepare this format. Choose LaTeX to copy the source.", "无法生成所选格式。请选择 LaTeX 复制源码。") }
+            return
+        }
+        if let expected, expected != clipboard.changeCount { return }
         clipboard.clearContents()
-        copied = clipboard.setString(value, forType: .string)
+        copied = clipboard.writeObjects([item])
         copiedStamp = copied ? clipboard.changeCount : nil
-        if !copied { error = "The clipboard is unavailable. Try copying again." }
-        if keepHistory && copied { record() }
+        if !copied { errorMessage = { L("The clipboard is unavailable. Try copying again.", "无法写入剪贴板，请重试。") } }
+        if keepHistory && copied && latex.utf16.count <= FormulaHistory.maxLength { record() }
     }
 
     func chooseFormat(_ newFormat: FormulaFormat) {
-        // Changing the format of our own auto-copy updates it for immediate paste.
-        // Never replace something the user copied in another app.
         let replace = autoCopy && copied && warning == nil && copiedStamp == clipboard.changeCount
-        format = newFormat
-        if replace { copy() }
+        switchDeadline = nil
+        if smartCopy.enabled {
+            temporaryFormat = newFormat
+        } else {
+            smartCopy.fallback = newFormat
+            temporaryFormat = nil
+        }
+        copied = false
+        if replace && canCopy(newFormat) { writeClipboard(newFormat, expected: copiedStamp) }
+    }
+
+    func useAutomaticFormat() {
+        let replace = autoCopy && copied && warning == nil && copiedStamp == clipboard.changeCount
+        temporaryFormat = nil
+        copied = false
+        if replace && copyReady { writeClipboard(format, expected: copiedStamp) }
     }
 
     func refreshCopyState() {
-        if copied && copiedStamp != clipboard.changeCount { copied = false }
+        if copied && copiedStamp != clipboard.changeCount {
+            copied = false
+            switchDeadline = nil
+        }
     }
 
     private func record() {
         do { try history.record(latex) }
-        catch { self.error = "Couldn’t save formula history." }
+        catch { self.errorMessage = { L("Couldn’t save formula history.", "无法保存历史记录。") } }
     }
 
     func clearHistory() {
         do { try history.clear() }
-        catch { self.error = "Couldn’t clear formula history." }
+        catch { self.errorMessage = { L("Couldn’t clear formula history.", "无法清空历史记录。") } }
     }
 
     func restore(_ text: String) {
+        guard job != .downloading else { return }
+        atStart = false
         cancelJob()
         dismissError()
         page = .formula
         elapsed = nil
         source = nil
+        preview = nil
         showOriginal = false
+        beginCopyContext()
         edit(text)
     }
 }

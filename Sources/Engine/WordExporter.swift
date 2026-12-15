@@ -16,9 +16,14 @@ enum WordExporter {
 
         var errorDescription: String? {
             switch self {
-            case .unavailable: return "Word export requires Microsoft Word in Applications."
-            case .invalidEquation: return "Couldn’t convert this formula to an editable Word equation."
-            case .packaging: return "Couldn’t create the Word document."
+            case .unavailable:
+                return L("Word export requires Microsoft Word in Applications.",
+                         "请先将 Microsoft Word 安装到「应用程序」文件夹。")
+            case .invalidEquation:
+                return L("Couldn’t convert this formula to an editable Word equation.",
+                         "无法将此公式转换为可编辑的 Word 公式。")
+            case .packaging:
+                return L("Couldn’t create the Word document.", "无法创建 Word 文档。")
             }
         }
     }

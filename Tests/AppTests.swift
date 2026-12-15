@@ -85,8 +85,8 @@ final class AppTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: "useSecondReader")
         let choice = ModelSelection(defaults: defaults, installed: models)
-        XCTAssertEqual(choice.primary, .glm)
-        XCTAssertEqual(choice.retry, .glm)
+        XCTAssertEqual(choice.primary, .paddle)
+        XCTAssertEqual(choice.retry, .paddle)
     }
 
     @MainActor
@@ -95,7 +95,7 @@ final class AppTests: XCTestCase {
         let result = try await renderer.render(#"\int_0^1 x^2(1-x)^3\,dx=\frac{1}{60}"#)
         XCTAssertTrue(result.mathML.contains("<mfrac>"))
         let image = try ImagePreprocessor.read(fixtures.appending(path: "integral.png"))
-        let score = try XCTUnwrap(VisualVerifier.similarity(source: image, rendered: result.image))
+        let score = try XCTUnwrap(VisualVerifier.similarity(source: image, rendered: result.ink))
         XCTAssertGreaterThan(score, 0.80)
         do {
             _ = try await renderer.render(#"\frac{"#)
@@ -112,26 +112,27 @@ final class AppTests: XCTestCase {
         defer { preferences.removePersistentDomain(forName: suite) }
         let workspace = Workspace(clipboard: board, defaults: preferences)
         workspace.restore("a^2")
-        workspace.format = .display
+        workspace.chooseFormat(.display)
         workspace.copy()
         XCTAssertEqual(board.string(forType: .string), "$$\na^2\n$$")
         workspace.edit("b_3")
-        workspace.format = .inline
+        workspace.chooseFormat(.inline)
         workspace.copy()
         XCTAssertEqual(board.string(forType: .string), "$b_3$")
-        workspace.format = .latex
+        workspace.chooseFormat(.latex)
         workspace.copy()
         XCTAssertEqual(board.string(forType: .string), "b_3")
     }
 
     @MainActor
     func testRecognitionToPrivateClipboard() async throws {
-        try XCTSkipUnless(ModelStore().installed, "Download GLM-OCR for the integration test.")
+        try XCTSkipUnless(ModelStore(model: .glm).installed, "Download GLM-OCR for the integration test.")
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let suite = UUID().uuidString
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set("glm", forKey: "primaryModel")
         let model = Workspace(clipboard: board, defaults: preferences)
         func finish() async throws {
             for _ in 0..<600 {
@@ -254,7 +255,7 @@ extension AppTests {
             let source = try ImagePreprocessor.read(fixtures.appending(path: name + ".png"))
             let latex = try XCTUnwrap(fixture["latex"] as? String)
             let rendered = try await renderer.render(latex)
-            let similarity = try XCTUnwrap(VisualVerifier.similarity(source: source, rendered: rendered.image))
+            let similarity = try XCTUnwrap(VisualVerifier.similarity(source: source, rendered: rendered.ink))
             XCTAssertGreaterThan(similarity, 0.70, name)
         }
     }
@@ -288,15 +289,16 @@ extension AppTests {
     }
 
     @MainActor
-    func testAutomaticRetryRanking() {
-        func result(_ latex: String, _ score: Double, _ warning: String? = nil) -> Workspace.Candidate {
-            .init(latex: latex, preview: nil, warning: warning, similarity: score, reader: .glm)
+    func testAutomaticRetryOnlyReplacesWarningsWithCleanResults() {
+        func result(_ latex: String, _ warning: String? = nil) -> Workspace.Candidate {
+            .init(latex: latex, preview: nil, warning: warning, reader: .glm)
         }
-        let primary = result("a", 0.60)
-        XCTAssertFalse(result("b", 0.63).preferred(over: primary))
-        XCTAssertTrue(result("b", 0.9).preferred(over: primary))
-        XCTAssertFalse(result("b}", 0.99, "Unbalanced").preferred(over: primary))
-        XCTAssertTrue(primary.preferred(over: result("b}", 0.9, "Unbalanced")))
+        let primary = result("a")
+        XCTAssertFalse(result("b").preferred(over: primary))
+        XCTAssertFalse(result("b}", "Unbalanced").preferred(over: primary))
+        XCTAssertTrue(primary.preferred(over: result("b}", "Unbalanced")))
+        XCTAssertFalse(result("b}", "Unbalanced").preferred(over: result("c}", "Unbalanced")))
+        XCTAssertTrue(Workspace.needsSecondRead(result("x^{2", "Unbalanced")))
     }
 }
 
@@ -337,15 +339,15 @@ extension AppTests {
     @MainActor
     func testPlainTextAvoidsSlowSecondRead() {
         let text = Workspace.Candidate(latex: #"\begin{array}{l}OCRTests:[test]\\:[LatexOCRTests]\\\end{array}"#,
-                                       preview: nil, warning: "Check result", similarity: 0.1, reader: .glm)
-        let math = Workspace.Candidate(latex: #"a=b+c"#, preview: nil, warning: nil, similarity: 0.53, reader: .glm)
+                                       preview: nil, warning: "Check result", reader: .glm)
+        let math = Workspace.Candidate(latex: #"a=b+c"#, preview: nil, warning: nil, reader: .glm)
         XCTAssertFalse(Workspace.needsSecondRead(text))
-        XCTAssertTrue(Workspace.needsSecondRead(math))
+        XCTAssertFalse(Workspace.needsSecondRead(math))
     }
 
     @MainActor
     func testDismissalOnlyForSuccessfulCaptureAndCancelDiscardsUnfinishedRead() async throws {
-        try XCTSkipUnless(ModelStore().installed, "Install GLM-OCR to exercise capture completion")
+        try XCTSkipUnless(ModelStore().installed, "Install PaddleOCR to exercise capture completion")
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let suite = UUID().uuidString

@@ -14,7 +14,7 @@ struct ModelSelection {
         func choice(_ key: String) -> Model? {
             installed.first { $0.slug == defaults.string(forKey: key) }
         }
-        let first = choice("primaryModel") ?? installed.first ?? .glm
+        let first = choice("primaryModel") ?? (installed.contains(.preferred) ? .preferred : installed.first ?? .preferred)
         primary = first
         let previous = defaults.object(forKey: "useSecondReader") as? Bool ?? true
         let other = installed.first { !$0.sameFamily(as: first) } ?? installed.first { $0 != first }

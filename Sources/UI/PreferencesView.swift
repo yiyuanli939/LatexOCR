@@ -1,116 +1,271 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import KeyboardShortcuts
 
 struct PreferencesView: View {
     @ObservedObject var model: Workspace
+    @State private var metrics: [String: Int] = [:]
+    @State private var confirmClear = false
+    @State private var showFormats = false
+    @State private var invalidApp = false
+    @State private var editingApp: CopyApp?
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("Settings", selection: $model.page) {
-                Text("General").tag(Workspace.Page.settings)
-                Text("Models").tag(Workspace.Page.models)
-            }.pickerStyle(.segmented).labelsHidden().frame(width: 218).padding(.bottom, 4)
-            if model.page == .models {
-                ScrollView { models }.scrollBounceBehavior(.basedOnSize)
-            } else {
-                Form { general }.formStyle(.grouped)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if model.page == .models { models }
+                else if showFormats { formats }
+                // Native pop-up menus cache the titles of unchanged ForEach items.
+                // Rebuild the settings controls in place when the language changes.
+                else { general.id(model.language) }
+            }.padding(.horizontal, 26).padding(.vertical, 15)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .onAppear { model.refreshShortcut() }
+        .onChange(of: model.page) { _, _ in showFormats = false }
+        .alert(L("Select a different application", "请选择其他应用"), isPresented: $invalidApp) { Button(L("OK", "好")) {} }
+        .confirmationDialog(L("Choose a copy format for ", "选择复制格式 · ") + (editingApp?.name ?? ""),
+                            isPresented: Binding(get: { editingApp != nil }, set: { if !$0 { editingApp = nil } }),
+                            titleVisibility: .visible, presenting: editingApp) { app in
+            ForEach(FormulaFormat.allCases) { format in
+                Button(format.title) { model.setRule(format, for: app) }
             }
-        }.onAppear { model.refreshShortcut() }
+            Button(L("Use default", "使用默认格式")) { model.setRule(nil, for: app) }
+        }
+        .task(id: model.page == .models && model.panelVisible) {
+            guard model.page == .models, model.panelVisible else { return }
+            while !Task.isCancelled {
+                metrics = ResourceMetrics.sample()
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
+        }
     }
 
     @ViewBuilder private var general: some View {
-        Section {
-            HStack {
-                Text("Capture shortcut")
-                Spacer()
-                KeyboardShortcuts.Recorder(for: .captureFormula) { _ in
-                    DispatchQueue.main.async { model.refreshShortcut() }
+        row(L("Language", "语言")) {
+            Picker(L("Language", "语言"), selection: $model.language) {
+                ForEach(AppLanguage.allCases, id: \.self) { language in
+                    Text(language.title).tag(language)
                 }
-                Button("Reset") {
-                    KeyboardShortcuts.reset(.captureFormula)
-                    model.refreshShortcut()
-                }
+            }.labelsHidden().fixedSize()
+        }
+        row(L("Capture shortcut", "截图快捷键")) {
+            KeyboardShortcuts.Recorder(for: .captureFormula) { _ in
+                DispatchQueue.main.async { model.refreshShortcut() }
             }
-            if model.conflict {
-                Text("Another app uses \(model.shortcut). Quit it or record a different shortcut.")
-                    .foregroundStyle(.orange)
+            Button(L("Reset", "还原")) {
+                KeyboardShortcuts.reset(.captureFormula)
+                model.refreshShortcut()
             }
         }
-        Section {
-            Toggle("Copy results automatically", isOn: $model.autoCopy)
-            Toggle("Hide the panel two seconds after a snip is copied", isOn: $model.hideAfterCopy)
-                .disabled(!model.autoCopy)
-            Toggle("Retry uncertain results automatically", isOn: $model.autoRetry)
-            Picker("Copy format", selection: $model.format) {
+        if model.conflict {
+            Text(L("Another app uses \(model.shortcut). Quit it or record a different shortcut.", "\(model.shortcut) 已被其他应用占用。请换一个快捷键，或退出占用它的应用。"))
+                .foregroundStyle(Ink.accent).font(.caption)
+        }
+        row(L("Default copy format", "默认复制格式")) {
+            Picker(L("Default copy format", "默认复制格式"), selection: Binding(get: { model.smartCopy.fallback }, set: model.setDefaultFormat)) {
                 ForEach(FormulaFormat.allCases) { option in Text(option.title).tag(option) }
-            }
+            }.labelsHidden().fixedSize()
         }
-        Section {
-            Toggle("Save the last 30 formulas on this Mac", isOn: $model.keepHistory)
-            Text("Only LaTeX is saved. Turning this off clears your saved formulas.")
-                .font(.caption).foregroundStyle(.secondary)
+        row(L("Smart Copy", "智能复制")) {
+            Button(L("App formats…", "按应用设置…")) { showFormats = true }.disabled(!model.smartCopy.enabled)
+            Toggle(L("Smart Copy", "智能复制"), isOn: Binding(get: { model.smartCopy.enabled }, set: model.setSmartCopy))
+                .labelsHidden().toggleStyle(.switch).controlSize(.small)
+        }
+        toggle(L("Auto-copy results without warnings", "无警告时自动复制公式"), $model.autoCopy)
+        toggle(L("Hide two seconds after copying a capture", "复制截图中的公式 2 秒后隐藏窗口"), $model.hideAfterCopy)
+            .disabled(!model.autoCopy)
+        toggle(L("Auto-retry LaTeX and preview errors", "LaTeX 或预览出错时自动重试"), $model.autoRetry)
+        row(L("Release model memory", "释放模型内存")) {
+            Picker(L("Release model memory", "释放模型内存"), selection: $model.lifetime) {
+                ForEach(ModelResidency.Interval.allCases, id: \.self) { interval in
+                    Text(interval.title).tag(interval)
+                }
+            }.labelsHidden().fixedSize()
+        }
+        row(L("Keep the last 30 formulas on this Mac", "在本机保留最近 30 个公式")) {
+            Toggle(L("Save history", "保留历史记录"), isOn: Binding(get: { model.keepHistory }, set: { value in
+                if !value && !model.history.items.isEmpty { confirmClear = true }
+                else { model.keepHistory = value }
+            })).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                .confirmationDialog(L("Turn off history and delete saved formulas?", "关闭历史记录并删除已保存的公式？"), isPresented: $confirmClear) {
+                    Button(L("Turn Off and Delete", "关闭并删除"), role: .destructive) { model.keepHistory = false }
+                }
+        }
+        Text(L("Only LaTeX is saved. Images stay in memory. Turning history off deletes saved formulas.", "只保留 LaTeX 源码，不保存截图。关闭历史记录会删除已保存的公式。"))
+            .font(.caption).foregroundStyle(Ink.quiet).padding(.top, 10).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var formats: some View {
+        HStack(spacing: 8) {
+            Button(L("Settings", "设置"), systemImage: "chevron.left") { showFormats = false }
+            Spacer()
+            Text(L("Smart Copy", "智能复制")).font(Ink.roman(21))
+            Spacer()
+            Button(L("Add app…", "添加应用…"), systemImage: "plus", action: addApp)
+        }.frame(height: 35)
+        toggle(L("Adapt on the first app switch", "首次切换应用时调整复制格式"), Binding(get: { model.smartCopy.followSwitch },
+                                                         set: model.setFollowSwitch))
+        Text(L("For 30 seconds after auto-copy, switching apps can update the format once. Copying anything else stops it.", "仅在自动复制后的 30 秒内生效。复制其他内容后，剪贴板不会再变动。"))
+            .font(.caption).foregroundStyle(Ink.quiet).fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 7)
+        Hairline()
+        ForEach(model.smartCopy.apps) { app in
+            HStack(spacing: 6) {
+                Text(app.name).font(.system(size: 13, weight: .medium)).lineLimit(1).help(app.id)
+                if app.id == "notion.id", model.smartCopy.rule(for: app) == .latex {
+                    Text(L("⌘⇧E  or  /math", "⌘⇧E 或 /math")).font(.caption).foregroundStyle(Ink.quiet)
+                        .help(L("Open an equation in Notion, then paste the LaTeX.", "在 Notion 中打开公式输入框，再粘贴 LaTeX。"))
+                }
+                Spacer()
+                if model.smartCopy.overrides[app.id] != nil {
+                    let preset = SmartCopy.presets.contains { $0.app.id == app.id }
+                    Button(preset ? L("Reset", "还原") : L("Remove", "移除")) { model.resetRule(for: app) }
+                        .accessibilityLabel((preset ? L("Reset ", "还原 ") : L("Remove ", "移除 ")) + app.name)
+                }
+                Menu {
+                    Picker(app.name, selection: Binding(get: { model.smartCopy.rule(for: app) },
+                                                        set: { model.setRule($0, for: app) })) {
+                        Text(L("Use default", "使用默认格式")).tag(FormulaFormat?.none)
+                        ForEach(FormulaFormat.allCases) { format in Text(format.title).tag(Optional(format)) }
+                    }.pickerStyle(.inline)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(model.smartCopy.rule(for: app)?.title ?? L("Use default", "使用默认格式"))
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
+                    }.font(.system(size: 12.5, weight: .medium))
+                }.inkMenu().accessibilityLabel(L("Copy format for ", "复制格式 · ") + app.name)
+                    .accessibilityValue(model.smartCopy.rule(for: app)?.title ?? L("Use default", "使用默认格式"))
+                    .frame(minWidth: 140, minHeight: 29, alignment: .trailing)
+            }.frame(height: 32)
+            Hairline()
+        }
+        Text(L("Apps without a rule use the default format. All tabs of a browser share one rule.", "未设置的应用使用默认格式。同一浏览器的所有标签页共用一种格式。"))
+            .font(.caption).foregroundStyle(Ink.quiet).fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 8)
+    }
+
+    private func addApp() {
+        let panel = NSOpenPanel()
+        panel.title = L("Choose an app for Smart Copy", "选择使用智能复制的应用")
+        panel.prompt = L("Add", "添加")
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let identifier = Bundle(url: url)?.bundleIdentifier,
+              !identifier.isEmpty, identifier != Bundle.main.bundleIdentifier else {
+            invalidApp = true
+            return
+        }
+        let app = CopyApp(id: identifier, name: url.deletingPathExtension().lastPathComponent)
+        editingApp = app
+    }
+
+
+    private func toggle(_ title: String, _ binding: Binding<Bool>) -> some View {
+        row(title) {
+            Toggle(title, isOn: binding).labelsHidden().toggleStyle(.switch).controlSize(.small)
         }
     }
 
-    private var models: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if model.ready {
-                HStack(spacing: 14) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("First read").font(.callout.weight(.medium))
-                        Picker("First read", selection: Binding(get: { model.models.primary }, set: model.selectPrimary)) {
-                            ForEach(model.models.installed, id: \.self) { Text($0.title).tag($0) }
-                        }.labelsHidden()
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Retry with").font(.callout.weight(.medium))
-                        Picker("Retry with", selection: Binding(get: { model.models.retry }, set: model.selectRetry)) {
-                            Text("Same model, rescaled image").tag(model.models.primary)
-                            ForEach(model.models.installed.filter { $0 != model.models.primary }, id: \.self) {
-                                Text($0.title).tag($0)
-                            }
-                        }.labelsHidden()
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.disabled(model.job != nil)
-            }
-            VStack(spacing: 0) {
-                ForEach(ModelStore.Model.allCases, id: \.self) { reader in
-                    if reader != ModelStore.Model.allCases.first {
-                        Divider().padding(.leading, 23)
-                    }
-                    modelRow(reader)
-                }
-            }
-            .padding(.horizontal, 13).padding(.vertical, 3).sheetSurface()
-            if let error = model.error {
-                Text(error).font(.callout).foregroundStyle(.orange)
-            } else {
-                Text("Models download from Hugging Face. Recognition runs on this Mac.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+    private func row<Control: View>(_ title: String, @ViewBuilder _ control: () -> Control) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 13))
+                Spacer()
+                control()
+            }.frame(minHeight: 35)
+            Hairline()
         }
-        .padding(.horizontal, 20).padding(.vertical, 10)
+    }
+
+    @ViewBuilder private var models: some View {
+        if model.ready {
+            HStack(spacing: 22) {
+                choice(L("Primary model", "主模型"), selection: Binding(get: { model.models.primary }, set: model.selectPrimary))
+                choice(L("Retry with", "重试模型"), selection: Binding(get: { model.models.retry }, set: model.selectRetry), retry: true)
+            }.disabled(model.job != nil).padding(.bottom, 12)
+        }
+        Hairline()
+        ForEach(ModelStore.Model.allCases, id: \.self) { reader in
+            modelRow(reader)
+            Hairline()
+        }
+        HStack(spacing: 12) {
+            stat(L("App memory", "应用内存"), "footprint")
+            stat(L("MLX active", "MLX 已用"), "mlxActive")
+            stat(L("MLX cache", "MLX 缓存"), "mlxCache")
+            Spacer(minLength: 0)
+            Button(L("Free memory", "释放内存"), action: model.releaseMemory)
+                .disabled(model.job != nil)
+                .help(L("Unload the model. The next recognition loads it again.", "卸载模型，下次识别时重新加载。"))
+        }.padding(.top, 12)
+        Text(L("MLX uses shared memory included in app memory. Models download from Hugging Face.", "应用内存已包含 MLX 使用的共享内存。模型从 Hugging Face 下载。"))
+            .font(.caption).foregroundStyle(Ink.quiet).padding(.top, 8).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func stat(_ label: String, _ key: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption).foregroundStyle(Ink.quiet)
+            Text(metrics[key].map { bytes in
+                if bytes == 0 { return "0 MiB" }
+                if bytes < 1 << 20 { return "< 1 MiB" }
+                return String(format: "%.0f MiB", Double(bytes) / 1_048_576)
+            } ?? "—")
+                .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+        }.frame(minWidth: 84, alignment: .leading)
+    }
+
+    private func choice(_ title: String, selection: Binding<Workspace.Model>, retry: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).inkCaption()
+            Menu {
+                Picker(title, selection: selection) {
+                    ForEach(model.models.installed, id: \.self) { reader in
+                        Text(retry && reader == model.models.primary ? L("Same model, rescaled image", "沿用主模型，调整图像尺寸") : reader.title)
+                            .tag(reader)
+                    }
+                }.pickerStyle(.inline)
+            } label: {
+                HStack(spacing: 6) {
+                    Text(retry && selection.wrappedValue == model.models.primary ?
+                         L("Same model, rescaled image", "沿用主模型，调整图像尺寸") : selection.wrappedValue.title)
+                        .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
+                }.foregroundStyle(Ink.text).padding(.horizontal, 10).frame(height: 29).background(
+                    RoundedRectangle(cornerRadius: 5).fill(Ink.soft).strokeBorder(Ink.line, lineWidth: 0.5)
+                ).contentShape(Rectangle())
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).accessibilityLabel(title)
+                .accessibilityValue(selection.wrappedValue.title)
+
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func modelRow(_ reader: ModelStore.Model) -> some View {
         let installed = model.models.installed.contains(reader)
-        return HStack(spacing: 9) {
-            Image(systemName: installed ? "checkmark.circle.fill" : "arrow.down.circle")
-                .foregroundStyle(installed ? Color.green : Color.secondary)
-                .accessibilityLabel(installed ? "Installed" : "Available")
-            Text(reader.title)
+        return HStack(spacing: 10) {
+            Image(systemName: installed ? "checkmark" : "arrow.down.to.line")
+                .foregroundStyle(installed ? Ink.jade : Ink.quiet).font(.system(size: 12, weight: .medium))
+                .frame(width: 15).accessibilityLabel(installed ? L("Installed", "已安装") : L("Available", "可下载"))
+            Text(reader.title).font(.system(size: 12.5, weight: .medium))
             Spacer()
             if model.job == .downloading && model.downloading == reader {
-                ProgressView(value: model.progress).frame(width: 88)
-                Button("Cancel", action: model.cancelJob)
+                ProgressView(value: model.progress).frame(width: 85)
+                Text(model.progress.formatted(.percent)).font(.caption.monospacedDigit())
+                Button(L("Cancel", "取消"), action: model.cancelJob)
             } else {
-                Text(reader.sizeLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Button(installed ? "Verify" : "Download") { model.install(reader) }
+                Text(reader.sizeLabel).font(.system(size: 12).monospacedDigit()).foregroundStyle(Ink.quiet)
+                Button(model.verifiedModel == reader ? L("Verified", "已验证") : installed ? L("Verify", "验证") : L("Download", "下载")) {
+                    model.install(reader)
+                }
                     .disabled(model.job != nil)
-                    .accessibilityLabel((installed ? "Verify " : "Download ") + reader.title)
-                    .frame(width: 75, alignment: .trailing)
+                    .accessibilityLabel((installed ? L("Verify ", "验证 ") : L("Download ", "下载 ")) + reader.title)
+                    .frame(width: 88, alignment: .trailing)
             }
-        }.frame(minHeight: 30).buttonStyle(.link).controlSize(.small)
+        }.frame(height: 35)
     }
 }
 
@@ -118,33 +273,44 @@ struct HistoryView: View {
     @ObservedObject var model: Workspace
     @State private var confirm = false
     var body: some View {
-        if !model.keepHistory {
-            ContentUnavailableView {
-                Label("History is off", systemImage: "clock.arrow.circlepath")
-            } description: {
-                Text("Enable local history to reuse your last 30 formulas.")
-            } actions: {
-                Button("Open Settings") { model.page = .settings }
+        if !model.keepHistory || model.history.items.isEmpty {
+            VStack(spacing: 12) {
+                Text(model.keepHistory ? L("No saved equations", "暂无历史记录") : L("History is off", "历史记录已关闭")).font(Ink.roman(28))
+                Text(model.keepHistory ? L("Your next saved formula will appear here.", "保存的公式会显示在这里。") :
+                        L("Save the last 30 formulas on this Mac to use them again.", "开启后可在这台 Mac 上查看和复用最近 30 条公式。"))
+                    .font(.system(size: 13)).foregroundStyle(Ink.quiet)
+                Button(model.keepHistory ? L("Back to equation", "返回公式") : L("Open settings", "打开设置")) {
+                    model.page = model.keepHistory ? .formula : .settings
+                }.buttonStyle(InkButton(kind: .main)).padding(.top, 10)
             }
-        } else if model.history.items.isEmpty {
-            ContentUnavailableView("No saved formulas", systemImage: "function",
-                                   description: Text("Recognized equations will appear here."))
         } else {
-            VStack {
-                List(model.history.items, id: \.self) { latex in
-                    Button { model.restore(latex) } label: {
-                        HStack {
-                            Text(latex).font(.system(.body, design: .monospaced)).lineLimit(2)
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                        }.contentShape(Rectangle()).padding(.vertical, 6)
-                    }.buttonStyle(.plain)
+            VStack(spacing: 0) {
+                HStack {
+                    Text(L("Saved equations", "历史记录")).font(Ink.roman(21))
+                    Spacer()
+                    Button(L("Clear history…", "清空记录…")) { confirm = true }
+                        .confirmationDialog(L("Delete all saved formulas?", "删除所有已保存的公式？"), isPresented: $confirm) {
+                            Button(L("Clear history", "清空记录"), role: .destructive, action: model.clearHistory)
+                        }
+                }.padding(.horizontal, 22).frame(height: 50)
+                Hairline()
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(model.history.items.enumerated()), id: \.offset) { i, latex in
+                            Button { model.restore(latex) } label: {
+                                HStack(spacing: 14) {
+                                    Text("(\(i + 1))").font(Ink.roman(16)).foregroundStyle(Ink.accent)
+                                        .frame(width: 29, alignment: .leading)
+                                    Text(latex).font(.system(size: 13, design: .monospaced))
+                                        .foregroundStyle(Ink.text).lineLimit(2).multilineTextAlignment(.leading)
+                                    Spacer()
+                                    Image(systemName: "arrow.up.left")
+                                }.frame(minHeight: 48).padding(.vertical, 3).contentShape(Rectangle())
+                            }.disabled(model.job == .downloading)
+                            Hairline()
+                        }
+                    }.padding(.horizontal, 16)
                 }
-                Button("Clear history…", role: .destructive) { confirm = true }
-                    .padding(.bottom, 12)
-                    .confirmationDialog("Clear saved formulas?", isPresented: $confirm) {
-                        Button("Clear history", role: .destructive, action: model.clearHistory)
-                    }
             }
         }
     }

@@ -15,9 +15,11 @@ actor RecognitionEngine {
     }
 
     func load() async throws {
+        try Task.checkCancellation()
         if store.model.isPaddle {
             guard paddle == nil else { return }
-            guard store.installed else { throw RecognitionError.missingModel }
+            try store.validateForLoad()
+            try Task.checkCancellation()
             paddle = try PaddleModel(store: store)
         } else {
             _ = try await container()
@@ -25,8 +27,10 @@ actor RecognitionEngine {
     }
 
     private func container() async throws -> ModelContainer {
+        try Task.checkCancellation()
         if let loading { return try await loading.value }
-        guard store.installed else { throw RecognitionError.missingModel }
+        try store.validateForLoad()
+        try Task.checkCancellation()
         let task = Task { [store] in
             try await VLMModelFactory.shared.loadContainer(
                 configuration: ModelConfiguration(directory: store.directory))
@@ -59,6 +63,7 @@ actor RecognitionEngine {
     }
 
     private func infer(_ image: CGImage, detailed: Bool, tokenLimit: Int) async throws -> String {
+        try Task.checkCancellation()
         let normalized = try ImagePreprocessor.prepare(image, detailed: detailed)
         if store.model.isPaddle {
             try await load()
@@ -82,19 +87,35 @@ actor RecognitionEngine {
         guard input.image != nil else { throw RecognitionError.invalidImage }
         try Task.checkCancellation()
         primed = true
-        let stream = try await container.generate(
-            input: input, parameters: GenerateParameters(maxTokens: tokenLimit, temperature: 0))
-        var text = ""
-        for await event in stream {
+        // Keep MLX's worker handle. Cancelling its AsyncStream alone can return
+        // before GPU work finishes, overlapping another model's first pass.
+        let (stream, worker) = try await container.perform(nonSendable: input) { context, input in
             try Task.checkCancellation()
-            switch event {
-            case .chunk(let chunk): text += chunk
-            case .info(let info):
-                if info.stopReason == .length { throw RecognitionError.tooLong }
-            case .toolCall: break
+            let iterator = try TokenIterator(
+                input: input, model: context.model,
+                parameters: GenerateParameters(maxTokens: tokenLimit, temperature: 0))
+            return MLXLMCommon.generateTask(
+                promptTokenCount: input.text.tokens.size, modelConfiguration: context.configuration,
+                tokenizer: context.tokenizer, iterator: iterator)
+        }
+        var text = ""
+        var stopReason: GenerateStopReason?
+        await withTaskCancellationHandler {
+            for await event in stream {
+                if Task.isCancelled { break }
+                switch event {
+                case .chunk(let chunk): text += chunk
+                case .info(let info): stopReason = info.stopReason
+                case .toolCall: break
+                }
             }
+            await worker.value
+        } onCancel: {
+            worker.cancel()
         }
         try Task.checkCancellation()
+        if tokenLimit == 1 { return "" }
+        guard stopReason == .stop else { throw RecognitionError.tooLong }
         return try finish(text)
     }
 
