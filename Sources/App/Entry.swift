@@ -66,7 +66,7 @@ enum Entry {
             var row: [String: Any] = ["path": url.path, "model": model.slug]
             do {
                 let image = try ImagePreprocessor.read(url)
-                row["latex"] = try await engine.recognize(image, detailed: !model.isGLM)
+                row["latex"] = try await engine.recognize(image, detailed: model.prefersDetailed)
             } catch {
                 row["error"] = error.localizedDescription
             }

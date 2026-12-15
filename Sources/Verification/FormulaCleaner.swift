@@ -85,7 +85,45 @@ enum FormulaCleaner {
             // Starred forms such as \operatorname* take the same text argument.
             if token != "*" || !textCommands.contains(previous) { previous = token }
         }
-        return hasText ? result : simplifyMatrix(result)
+        return hasText ? result : simplifyMatrix(simplifyGroups(result))
+    }
+
+    /// Paddle often emits an extra group around a complete fraction or root.
+    /// Only unwrap at the start of a term, never in place of a required argument.
+    private static func simplifyGroups(_ latex: String) -> String {
+        guard latex.contains(#"{\frac{"#) || latex.contains(#"{\sqrt{"#) else { return latex }
+        let parts = tokenize(latex)
+        var stack = [Int]()
+        var mate = [Int: Int]()
+        for (i, token) in parts.enumerated() {
+            if token == "{" { stack.append(i) }
+            if token == "}" {
+                guard let start = stack.popLast() else { return latex }
+                mate[start] = i
+                mate[i] = start
+            }
+        }
+        guard stack.isEmpty else { return latex }
+        func startsTerm(_ i: Int) -> Bool {
+            if i == 0 || ["=", "+", "-", "(", "["].contains(parts[i - 1]) { return true }
+            // A completed script can precede a factor, as in \sum_{i}^{n}{\frac{a}{b}}.
+            guard parts[i - 1] == "}", let start = mate[i - 1], start > 0 else { return false }
+            return parts[start - 1] == "^" || parts[start - 1] == "_"
+        }
+        var output = parts
+        for i in parts.indices where parts[i] == "{" && startsTerm(i) {
+            guard let end = mate[i], i + 2 < end, parts[i + 2] == "{", let first = mate[i + 2],
+                  end + 1 == parts.count || !["^", "_", "'"].contains(parts[end + 1])
+            else { continue }
+            switch parts[i + 1] {
+            case #"\sqrt"# where first + 1 == end: break
+            case #"\frac"# where first + 1 < end && parts[first + 1] == "{" && mate[first + 1] == end - 1: break
+            default: continue
+            }
+            output[i] = ""
+            output[end] = ""
+        }
+        return output.joined()
     }
 
     private static let textCommands: Set<String> = [
@@ -94,15 +132,17 @@ enum FormulaCleaner {
         #"\mbox"#, #"\hbox"#, #"\fbox"#, #"\tag"#, #"\label"#, #"\ref"#, #"\eqref"#
     ]
 
-    /// A simple centered array with matching fences can use an amsmath
-    /// matrix. Keep column rules, custom alignment and nested arrays intact.
+    /// Simple fenced arrays can use amsmath matrix or cases spacing.
+    /// Keep column rules, custom alignment and nested arrays intact.
     private static func simplifyMatrix(_ latex: String) -> String {
         guard latex.contains(#"\begin{array}"#) else { return latex }
         let special = [
             #"\begin"#, #"\end"#, #"\hline"#, #"\cline"#, #"\hdashline"#, #"\multicolumn"#,
             #"\toprule"#, #"\midrule"#, #"\bottomrule"#, #"\noalign"#, #"\&"#
         ]
-        for (left, right, name) in [("(", ")", "pmatrix"), ("[", "]", "bmatrix"), ("|", "|", "vmatrix")] {
+        let environments = [("(", ")", "pmatrix"), ("[", "]", "bmatrix"),
+                            ("|", "|", "vmatrix"), (#"\{"#, ".", "cases")]
+        for (left, right, name) in environments {
             guard let start = latex.range(of: "\\left\(left)\\begin{array}{"),
                   let end = latex.range(of: "\\end{array}\\right\(right)", range: start.upperBound..<latex.endIndex)
             else { continue }
@@ -110,9 +150,12 @@ enum FormulaCleaner {
             guard let split = array.firstIndex(of: "}") else { continue }
             let columns = array[..<split]
             let body = String(array[array.index(after: split)...])
-            guard (1...10).contains(columns.count), columns.allSatisfy({ $0 == "c" }),
+            let rows = body.components(separatedBy: #"\\"#)
+            let simple = name == "cases" ? columns == "ll" && rows.count >= 2 :
+                (1...10).contains(columns.count) && columns.allSatisfy({ $0 == "c" })
+            guard simple,
                   !special.contains(where: body.contains),
-                  body.components(separatedBy: #"\\"#).allSatisfy({
+                  rows.allSatisfy({
                       !$0.isEmpty && $0.split(separator: "&", omittingEmptySubsequences: false).count == columns.count
                   })
             else { continue }
@@ -122,6 +165,34 @@ enum FormulaCleaner {
             )
         }
         return latex
+    }
+
+    /// Some OCR models wrap ordinary labels and sentences in a one-column
+    /// LaTeX array. Err on the side of keeping a possible formula.
+    static func looksLikeProse(_ latex: String) -> Bool {
+        guard latex.utf8.count >= 14 else { return false }
+        let text = latex
+            .replacingOccurrences(of: #"\\begin\s*\{array\}\s*\{\s*[lcr]\s*\}|\\end\s*\{array\}"#,
+                                  with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\\\\|\\(?:text(?:rm|tt|bf|sf|it|normal)?|mathrm|mathtt|mbox|left|right|quad|qquad)\b|[{}]"#,
+                                  with: " ", options: .regularExpression)
+
+        // Any remaining commands, operators, digits, Greek letters, units with
+        // slashes, matrix separators or function parentheses are ambiguous.
+        guard text.range(of: #"[^A-Za-z\s:,.!\[\]]"#, options: .regularExpression) == nil else { return false }
+        let words = text.split { !$0.isLetter }
+        let descriptive = words.filter { $0.count >= 4 && $0.filter(\.isLowercase).count >= 3 }
+        guard descriptive.count >= 2 else { return false }
+
+        if text.range(of: #":\s*\[\s*[A-Za-z]{3,}\s*\]"#, options: .regularExpression) != nil {
+            return words.count >= 3 && descriptive.contains { $0.count >= 8 }
+        }
+        guard !text.contains("["), !text.contains("]"), !text.contains(":") else { return false }
+        // Short unpunctuated phrases can be variable labels, e.g. "mean
+        // squared error of prediction".
+        let end = text.trimmingCharacters(in: trim).last
+        let minimumWords = end == "." || end == "!" ? 4 : 6
+        return words.count >= minimumWords && text.filter(\.isLowercase).count >= 12
     }
 
     static func warning(for latex: String) -> String? {

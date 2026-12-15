@@ -31,6 +31,18 @@ final class VerificationTests: XCTestCase {
         XCTAssertEqual(FormulaCleaner.compact(#"x \ y \quad z + 4 \%"#), #"x\ y\quad z+4\%"#)
     }
 
+    func testRemoveOnlyRedundantFractionAndRootGroups() {
+        let input = #"p={\frac{1}{2+{\frac{3}{4+{\sqrt{5}}}}}}"#
+        XCTAssertEqual(FormulaCleaner.compact(input), #"p=\frac{1}{2+\frac{3}{4+\sqrt{5}}}"#)
+        XCTAssertEqual(FormulaCleaner.compact(#"\sum_{i}^{n}{\frac{a}{b}}"#), #"\sum_{i}^{n}\frac{a}{b}"#)
+        for source in [
+            #"x^{\frac{1}{2}}"#, #"\frac{\sqrt{a}}{\frac{x}{y}}"#, #"\hat{\sqrt{x}}"#,
+            #"{\frac{1}{2}+3}"#, #"{\sqrt{x}}^2"#, #"y={\frac{a}{b}"#, #"\text{a={\sqrt{y}}}"#
+        ] {
+            XCTAssertEqual(FormulaCleaner.compact(source), source)
+        }
+    }
+
     func testPreserveTextAndComments() {
         let input = #"\text { a {nested group} and \{b\} } + \operatorname* {arg min} _ {i}"#
         let expected = #"\text{ a {nested group} and \{b\} }+\operatorname*{arg min}_{i}"#
@@ -44,7 +56,11 @@ final class VerificationTests: XCTestCase {
     func testSimpleMatrixNormalization() {
         let input = #"B = \left( \begin{array}{c c} a & - 2 \\ 3 & 4 \end{array} \right)"#
         XCTAssertEqual(FormulaCleaner.compact(input), #"B=\begin{pmatrix}a&-2\\3&4\end{pmatrix}"#)
+        let cases = #"f=\left\{\begin{array}{ll}2-t&t<1\\t^2&t\geq 1\end{array}\right."#
+        XCTAssertEqual(FormulaCleaner.compact(cases), #"f=\begin{cases}2-t&t<1\\t^2&t\geq 1\end{cases}"#)
         for array in [
+            #"\left\{\begin{array}{ll}a&b\end{array}\right."#,
+            #"\left\{\begin{array}{lr}a&b\\c&d\end{array}\right."#,
             #"\left[\begin{array}{c|c}a&b\end{array}\right]"#,
             #"\left(\begin{array}{ll}a&b\end{array}\right)"#,
             #"\left(\begin{array}{cc}a&b\\c\end{array}\right)"#,
@@ -67,6 +83,36 @@ final class VerificationTests: XCTestCase {
             XCTAssertNotNil(FormulaCleaner.warning(for: input), input)
         }
         XCTAssertNil(FormulaCleaner.warning(for: #"\infty + \int_0^1 t\,dt"#))
+    }
+
+    func testProseInFormulaOutput() {
+        for output in [
+            #"\begin{array}{l}OCRTests:[test]\\:[LatexOCRTests]\\\end{array}"#,
+            #"OCRTests: [test] : [LatexOCRTests]"#,
+            #"\begin{array}{c}\text{BuildTarget}: \left[\text{debug}\right]\\\text{Destination}\end{array}"#,
+            #"\text{Select an image to continue.}"#,
+            #"\text{Please open the file before trying again}"#,
+            "This is ordinary prose."
+        ] {
+            XCTAssertTrue(FormulaCleaner.looksLikeProse(output), output)
+        }
+    }
+
+    func testProseCheckPreservesMathAndScientificNotation() {
+        for output in [
+            "x", "ABCDEF", "ATP ADP NADH FADH", "Hydroxychloroquine",
+            #"\mathrm{NaCl}"#, #"\text{Blood pressure}"#, #"\mathrm{HbA1c} < 7\%"#,
+            #"\text{standard error of the mean}"#, #"\text{left ventricular ejection fraction}"#,
+            #"Na:[Cl]"#, #"\text{Ratio}:[\mathrm{ATP}]:[\mathrm{ADP}]"#,
+            #"\begin{array}{l}ABCD\\EFGH\\IJKL\end{array}"#,
+            #"\begin{array}{cc}\text{Observed count}&\text{Expected count}\end{array}"#,
+            #"f:[a,b]\to\mathbb R"#, #"\operatorname{Var}(\text{Number of events observed})"#,
+            #"\text{Conservation of angular momentum}: L=I\omega"#,
+            #"\frac{\text{probability of the event}}{\text{total sample size}}"#,
+            #"\int_a^b f(t)\,dt"#, "ΔE = mc²"
+        ] {
+            XCTAssertFalse(FormulaCleaner.looksLikeProse(output), output)
+        }
     }
 
     func testFormatsRoundTrip() {

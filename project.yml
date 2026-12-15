@@ -5,6 +5,9 @@ options:
     macOS: "15.0"
   createIntermediateGroups: true
 packages:
+  mlx-swift:
+    url: https://github.com/ml-explore/mlx-swift
+    exactVersion: 0.31.4
   mlx-swift-lm:
     url: https://github.com/ml-explore/mlx-swift-lm.git
     exactVersion: 2.31.3
@@ -18,8 +21,8 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: 0.2.0
-    CURRENT_PROJECT_VERSION: 2
+    MARKETING_VERSION: 0.4.0
+    CURRENT_PROJECT_VERSION: 4
 targets:
   LatexOCR:
     type: application
@@ -32,6 +35,10 @@ targets:
         type: folder
         buildPhase: resources
     dependencies:
+      - package: mlx-swift
+        product: MLX
+      - package: mlx-swift
+        product: MLXNN
       - package: mlx-swift-lm
         product: MLXVLM
       - package: mlx-swift-lm

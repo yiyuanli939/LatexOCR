@@ -17,7 +17,7 @@ struct ModelSelection {
         let first = choice("primaryModel") ?? installed.first ?? .glm
         primary = first
         let previous = defaults.object(forKey: "useSecondReader") as? Bool ?? true
-        let other = installed.first { $0.isGLM != first.isGLM } ?? installed.first { $0 != first }
+        let other = installed.first { !$0.sameFamily(as: first) } ?? installed.first { $0 != first }
         retry = choice("retryModel") ?? (previous ? other : nil) ?? first
     }
 

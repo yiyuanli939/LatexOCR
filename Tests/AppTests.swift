@@ -164,6 +164,87 @@ final class AppTests: XCTestCase {
 }
 
 extension AppTests {
+    func testPaddleModelChoices() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let installed: [ModelStore.Model] = [.paddle, .paddleBF16, .qwen]
+        var choice = ModelSelection(defaults: defaults, installed: installed)
+        XCTAssertEqual(choice.primary.slug, "paddle")
+        XCTAssertEqual(choice.retry, .qwen, "Prefer a different model family by default")
+        choice.selectRetry(.paddleBF16)
+        XCTAssertEqual(choice.retry.slug, "paddle-bf16")
+        choice.selectPrimary(.paddleBF16)
+        let restored = ModelSelection(defaults: defaults, installed: installed)
+        XCTAssertEqual(restored.primary, .paddleBF16)
+        XCTAssertEqual(restored.retry, .paddle)
+        XCTAssertFalse(restored.primary.prefersDetailed)
+    }
+
+    func testPaddleResizeAndImagePositions() throws {
+        for (w, h) in [(5, 9), (238, 98), (702, 140), (4088, 4000), (1024, 4096)] {
+            let size = try PaddleInput.size(width: w, height: h)
+            XCTAssertEqual(size.width % 28, 0)
+            XCTAssertEqual(size.height % 28, 0)
+            XCTAssertTrue((112_896...1_003_520).contains(size.width * size.height))
+        }
+        XCTAssertThrowsError(try PaddleInput.size(width: 0, height: 20))
+        XCTAssertThrowsError(try PaddleInput.size(width: 201, height: 1))
+
+        let positions = PaddleModel.promptPositions(rows: 2, columns: 3)
+        let start = PaddleVocabulary.prefix.count
+        XCTAssertEqual(positions.count, start + 6 + PaddleVocabulary.suffix.count)
+        XCTAssertEqual(positions[start - 1], SIMD3(repeating: start - 1))
+        XCTAssertEqual(positions[start + 2], SIMD3(start, start, start + 2))
+        XCTAssertEqual(positions[start + 3], SIMD3(start, start + 1, start))
+        XCTAssertEqual(positions[start + 6], SIMD3(repeating: start + 3))
+    }
+
+    func testPaddleVocabulary() throws {
+        let store = ModelStore(model: .paddle)
+        try XCTSkipUnless(store.installed, "Install PaddleOCR-VL 1.8 8-bit for the tokenizer test.")
+        let vocabulary = try PaddleVocabulary(directory: store.directory)
+        XCTAssertEqual(try vocabulary.decode([59352, 93514, 23, 13 + 0xcf, 13 + 0x80]), "Formula Recognition\nπ")
+        XCTAssertEqual(try vocabulary.decode([8066]), try vocabulary.decode([97020]))
+        XCTAssertThrowsError(try vocabulary.decode([13 + 0xcf]))
+        XCTAssertThrowsError(try vocabulary.decode([100273]))
+        XCTAssertThrowsError(try vocabulary.decode([103424]))
+    }
+
+    @MainActor
+    func testPaddleFirstReadAndBF16Retry() async throws {
+        try XCTSkipUnless(ModelStore(model: .paddle).installed && ModelStore(model: .paddleBF16).installed,
+                          "Install both PaddleOCR-VL models for the precision switch test.")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace(clipboard: board, defaults: defaults)
+        workspace.selectPrimary(.paddle)
+        workspace.selectRetry(.paddleBF16)
+        workspace.autoRetry = false
+        let image = try ImagePreprocessor.read(fixtures.appending(path: "dark-integral.png"))
+        for retry in [false, true] {
+            board.clearContents()
+            board.setString("keep", forType: .string)
+            workspace.recognize(image, retry: retry)
+            for _ in 0..<600 {
+                if workspace.job == nil { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertNil(workspace.job)
+            XCTAssertNil(workspace.error)
+            XCTAssertNil(workspace.warning)
+            XCTAssertNotNil(workspace.preview)
+            let expected: ModelStore.Model = retry ? .paddleBF16 : .paddle
+            XCTAssertEqual(workspace.readerName, expected.title)
+            XCTAssertTrue(workspace.latex.contains(#"\int"#), workspace.latex)
+            XCTAssertTrue(workspace.latex.contains(#"\frac{1}{60}"#), workspace.latex)
+            XCTAssertEqual(board.string(forType: .string), retry ? "keep" : workspace.latex)
+        }
+    }
+
     @MainActor
     func testFixturePreview() async throws {
         let data = try Data(contentsOf: fixtures.deletingLastPathComponent().appending(path: "cases.json"))
@@ -216,5 +297,81 @@ extension AppTests {
         XCTAssertTrue(result("b", 0.9).preferred(over: primary))
         XCTAssertFalse(result("b}", 0.99, "Unbalanced").preferred(over: primary))
         XCTAssertTrue(primary.preferred(over: result("b}", 0.9, "Unbalanced")))
+    }
+}
+
+extension AppTests {
+    func testResultPlacementPrefersClearSpaceOnTheCaptureDisplay() {
+        let screen = CGRect(x: -1440, y: -340, width: 1440, height: 900)
+        let size = CGSize(width: 536, height: 386)
+        for selection in [CGRect(x: -1400, y: 240, width: 260, height: 70),
+                          CGRect(x: -380, y: -320, width: 320, height: 80),
+                          CGRect(x: -1300, y: 400, width: 1100, height: 80),
+                          CGRect(x: -1300, y: -260, width: 1100, height: 80)] {
+            let result = ResultPlacement.frame(for: selection, size: size, visible: screen)
+            XCTAssertTrue(screen.contains(result))
+            XCTAssertFalse(selection.intersects(result))
+        }
+        XCTAssertTrue(screen.contains(ResultPlacement.frame(for: screen, size: size, visible: screen)))
+    }
+
+    @MainActor
+    func testFormatSwitchRespectsNewerClipboardItem() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let workspace = Workspace(clipboard: board, defaults: prefs)
+        workspace.restore("x^2")
+        workspace.copy()
+        workspace.chooseFormat(.inline)
+        XCTAssertEqual(board.string(forType: .string), "$x^2$")
+        board.clearContents()
+        board.setString("another app", forType: .string)
+        workspace.chooseFormat(.display)
+        XCTAssertFalse(workspace.copied)
+        XCTAssertEqual(board.string(forType: .string), "another app")
+    }
+
+    @MainActor
+    func testPlainTextAvoidsSlowSecondRead() {
+        let text = Workspace.Candidate(latex: #"\begin{array}{l}OCRTests:[test]\\:[LatexOCRTests]\\\end{array}"#,
+                                       preview: nil, warning: "Check result", similarity: 0.1, reader: .glm)
+        let math = Workspace.Candidate(latex: #"a=b+c"#, preview: nil, warning: nil, similarity: 0.53, reader: .glm)
+        XCTAssertFalse(Workspace.needsSecondRead(text))
+        XCTAssertTrue(Workspace.needsSecondRead(math))
+    }
+
+    @MainActor
+    func testDismissalOnlyForSuccessfulCaptureAndCancelDiscardsUnfinishedRead() async throws {
+        try XCTSkipUnless(ModelStore().installed, "Install GLM-OCR to exercise capture completion")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let model = Workspace(clipboard: board, defaults: prefs)
+        let sample = try ImagePreprocessor.read(fixtures.appending(path: "warmup.png"))
+        var dismissCount = 0
+        model.didCopyCapture = { dismissCount += 1 }
+        model.hideAfterCopy = true
+        model.recognize(sample, fromCapture: true)
+        model.cancelJob()
+        XCTAssertNil(model.source)
+        XCTAssertNil(model.job)
+        XCTAssertEqual(dismissCount, 0)
+        model.recognize(sample, fromCapture: true)
+        for _ in 0..<600 {
+            if model.job == nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(model.error)
+        XCTAssertEqual(dismissCount, 1)
+        XCTAssertEqual(board.string(forType: .string), model.latex)
+        XCTAssertTrue(model.canExport)
+        model.edit("b")
+        XCTAssertFalse(model.canExport)
+        XCTAssertFalse(model.copied)
     }
 }

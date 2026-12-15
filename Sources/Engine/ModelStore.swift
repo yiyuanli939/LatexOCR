@@ -27,11 +27,18 @@ struct ModelStore: Sendable {
         case glmBF16 = "GLM-OCR-bf16"
         case qwen = "Qwen3-VL-2B-Instruct-4bit"
         case qwen4B = "Qwen3-VL-4B-Instruct-4bit"
+        case paddle = "PaddleOCR-VL-1.8-8bit"
+        case paddleBF16 = "PaddleOCR-VL-1.8-bf16"
 
         var slug: String { manifest.slug }
         var title: String { manifest.title }
         var revision: String { manifest.revision }
         var isGLM: Bool { self == .glm || self == .glmBF16 }
+        var isPaddle: Bool { self == .paddle || self == .paddleBF16 }
+        var prefersDetailed: Bool { !isPaddle && !isGLM }
+        func sameFamily(as other: Self) -> Bool {
+            isGLM == other.isGLM && isPaddle == other.isPaddle
+        }
         var sizeLabel: String {
             let bytes = files.reduce(0) { $0 + $1.size }
             return String(format: "%.1f GB", Double(bytes) / 1_000_000_000)
@@ -86,6 +93,24 @@ struct ModelStore: Sendable {
                         ("model.safetensors.index.json", 64_742, "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b"),
                         ("model.safetensors", 3_093_767_283, "90eeb02604181dbcccd0a30a1f550a4a8928ca7dcbee4aee1449239306cfdfca")
                     ])
+            case .paddle:
+                return Manifest(
+                    slug: "paddle", title: "PaddleOCR-VL 1.8 8-bit",
+                    revision: "4c7db27f2445ca044fd9fca33096ad1e1733e166",
+                    files: Self.paddleShared + [
+                        ("config.json", 2_701, "63d6979def77caac26a6cbf9798764d06a534878723c8e84681dbeb29a520cc5"),
+                        ("model.safetensors.index.json", 69_880, "6b27d4a81b0461e6d65431072ad6d617d83c95213de7ba9684abf1e79c2fe095"),
+                        ("model.safetensors", 1_088_866_630, "c20ee2be998256854822389cc1e0876b9e316b7df058197ee49de44cc03535e1")
+                    ])
+            case .paddleBF16:
+                return Manifest(
+                    slug: "paddle-bf16", title: "PaddleOCR-VL 1.8 BF16",
+                    revision: "219fa00947a7e8b1af42acf87fe7ad0ab0c29198",
+                    files: Self.paddleShared + [
+                        ("config.json", 2_496, "1f1fdcac4ceed40e53fcf0028e503fd56ccf3f57760326046011f7c4089275ff"),
+                        ("model.safetensors.index.json", 36_584, "cf911374fdab084f5cb8f5da421db3cc9723e8bf47d21a7e4be094bc87c7ea4b"),
+                        ("model.safetensors", 1_811_260_812, "9757e8f01b4aeb375512025b1c180514df7a27837f58a30fce02179a01cc9d2c")
+                    ])
             }
         }
 
@@ -104,6 +129,17 @@ struct ModelStore: Sendable {
             ("chat_template.jinja", 5_292, "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"),
             ("tokenizer_config.json", 5_445, "81ec7bb9530159b326c0bef1d0b6c33d392090524014ea3f0123a3c1eb9c2af5"),
             ("tokenizer.json", 11_422_654, "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4")
+        ]
+
+        private static let paddleShared: [Artifact] = [
+            ("preprocessor_config.json", 641, "111872ab1e8bb7fd040ac5087bfced7ab8f011f02139b088cba294964c3b1d0e"),
+            ("processor_config.json", 609, "37e0b148483ccbd862ec95e5a4ccd9d5a6a8e79e8b49db95eeefcb94fcb436e2"),
+            ("generation_config.json", 133, "f688e88f7f102d267e2d4b774b521f019f92ad279ad4b9cfbf7d1fd9f6abd28c"),
+            ("chat_template.jinja", 1_474, "2f27812dab7f333e471884e0c803d807f11953d5453140dfb1aaba234f872bc8"),
+            ("added_tokens.json", 25_435, "d6c4f5455c5a5f4fe27fc12fcb48e1823829ace3cf43c64fd9f08199e0c91a73"),
+            ("special_tokens_map.json", 1_152, "215bf3a1b155fafe3497f8790bedf280af92d29c2f0286c2f87a5c78baff8f7c"),
+            ("tokenizer_config.json", 950, "166973d1c25b8362213b2c8959327308bb9f013e884ee50ebf268c34ab15120e"),
+            ("tokenizer.json", 11_189_060, "c8a215a59183d0d0781adc33bacd3ce6162716f7fd568fb30234a74d69803a7d")
         ]
     }
     let directory: URL

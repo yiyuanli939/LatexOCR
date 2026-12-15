@@ -3,21 +3,29 @@ import KeyboardShortcuts
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private var item: NSStatusItem!
     private var window: NSPanel!
     private var workspace: Workspace!
     private let captureItem = NSMenuItem(title: "Capture Formula", action: #selector(snip), keyEquivalent: "")
+    private var autoHide: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         workspace = Workspace()
         installMenus()
-        KeyboardShortcuts.onKeyUp(for: .captureFormula) { [weak self] in self?.snip() }
+        KeyboardShortcuts.onKeyDown(for: .captureFormula) { [weak self] in self?.snip() }
         workspace.refreshShortcut()
-        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 558, height: 458),
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(retryShortcutIfNeeded),
+            name: NSWorkspace.didTerminateApplicationNotification, object: nil
+        )
+        window = NSPanel(contentRect: NSRect(origin: .zero, size: WorkspaceView.size),
                          styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "LatexOCR"
+        window.delegate = self
+        window.animationBehavior = .none
+        window.backgroundColor = .windowBackgroundColor
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -29,15 +37,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         content.sizingOptions = []
         window.contentView = content
         window.center()
-        window.setFrameAutosaveName("LatexOCR Inspector")
+        workspace.placeResult = { [weak self] rect in
+            guard let window = self?.window,
+                  let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) })
+            else { return }
+            let frame = ResultPlacement.frame(for: rect, size: window.frame.size, visible: screen.visibleFrame)
+            window.setFrameOrigin(frame.origin)
+        }
+        workspace.didCopyCapture = { [weak self] in self?.scheduleDismissal() }
         workspace.showWindow = { [weak self] active in self?.present(active) }
         workspace.hideWindow = { [weak self] in
+            self?.autoHide?.cancel()
             guard let window = self?.window, window.isVisible else { return false }
             window.orderOut(nil)
             return true
         }
         workspace.warmUp()
         present(true)
+    }
+
+    private func scheduleDismissal() {
+        autoHide?.cancel()
+        autoHide = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard let self, workspace.copied, workspace.page == .formula,
+                  workspace.job == nil, !window.isKeyWindow,
+                  !window.frame.contains(NSEvent.mouseLocation) else { return }
+            window.orderOut(nil)
+        }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        autoHide?.cancel()
+        workspace.refreshCopyState()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        autoHide?.cancel()
+        if workspace.job != .downloading { workspace.cancelJob() }
     }
 
     private func installMenus() {
@@ -47,18 +84,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         captureItem.target = self
+        captureItem.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: nil)
         menu.addItem(captureItem)
-        func add(_ name: String, _ action: Selector, key: String = "") {
-            menu.addItem(withTitle: name, action: action, keyEquivalent: key).target = self
+        func add(_ name: String, _ action: Selector, _ symbol: String, key: String = "") {
+            let entry = menu.addItem(withTitle: name, action: action, keyEquivalent: key)
+            entry.target = self
+            entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         }
-        add("Open Image…", #selector(openImage), key: "o")
-        add("Recognize Clipboard Image", #selector(pasteImage))
+        add("Open Image…", #selector(openImage), "photo", key: "o")
+        add("Paste Image", #selector(pasteImage), "doc.on.clipboard")
         menu.addItem(.separator())
-        add("Show LatexOCR", #selector(showApp))
-        add("History", #selector(history))
-        add("Settings…", #selector(settings), key: ",")
+        add("Show LatexOCR", #selector(showApp), "macwindow")
+        add("History", #selector(history), "clock.arrow.circlepath")
+        add("Models…", #selector(models), "cpu")
+        add("Settings…", #selector(settings), "gearshape", key: ",")
         menu.addItem(.separator())
-        add("Quit LatexOCR", #selector(quit), key: "q")
+        add("Quit LatexOCR", #selector(quit), "power", key: "q")
         item.menu = menu
 
         // Menu-bar apps still need an Edit menu for native text input shortcuts.
@@ -86,7 +127,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ? "Capture Formula" : "Capture Formula     \(workspace.shortcut)"
     }
 
+    @objc private func retryShortcutIfNeeded(_ notification: Notification) {
+        // Another menu-bar utility may have owned the key at launch.
+        if workspace.conflict { workspace.refreshShortcut() }
+    }
+
     private func present(_ activate: Bool) {
+        autoHide?.cancel()
+        workspace.refreshCopyState()
         if activate {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
@@ -104,6 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showApp() { workspace.page = .formula; present(true) }
     @objc private func settings() { workspace.page = .settings; present(true) }
     @objc private func history() { workspace.page = .history; present(true) }
+    @objc private func models() { workspace.page = .models; present(true) }
     @objc private func snip() { workspace.snip() }
     @objc private func openImage() { workspace.openFile() }
     @objc private func pasteImage() { workspace.pasteImage() }

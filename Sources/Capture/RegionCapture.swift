@@ -19,25 +19,35 @@ enum CaptureError: LocalizedError {
 /// measured from the top left, even on screens above or left of the main screen.
 struct CaptureRegion {
     let displayID: CGDirectDisplayID
+    let screenRect: CGRect
     let sourceRect: CGRect
 
     init?(displayID: CGDirectDisplayID, screenFrame: CGRect, selection: CGRect) {
-        let rect = selection.standardized.intersection(screenFrame)
-        guard !rect.isNull, rect.width >= 4, rect.height >= 4 else { return nil }
+        let clipped = selection.standardized.intersection(screenFrame)
+        guard !clipped.isNull, clipped.width >= 4, clipped.height >= 4 else { return nil }
         self.displayID = displayID
+        let rect = clipped.integral
+        screenRect = rect
         sourceRect = CGRect(
             x: rect.minX - screenFrame.minX,
             y: screenFrame.maxY - rect.maxY,
             width: rect.width,
             height: rect.height
-        ).integral
+        )
+    }
+
+    /// Use identical rounding for the on-screen dimensions and the screenshot.
+    static func pixelSize(of rect: CGRect, scale: CGFloat) -> CGSize {
+        let points = rect.integral.size
+        return CGSize(width: (points.width * scale).rounded(), height: (points.height * scale).rounded())
     }
 
     func configuration(scale: CGFloat) -> SCStreamConfiguration {
         let config = SCStreamConfiguration()
         config.sourceRect = sourceRect
-        config.width = Int((sourceRect.width * scale).rounded())
-        config.height = Int((sourceRect.height * scale).rounded())
+        let size = Self.pixelSize(of: sourceRect, scale: scale)
+        config.width = Int(size.width)
+        config.height = Int(size.height)
         config.showsCursor = false
         config.captureResolution = .best
         return config
@@ -46,12 +56,15 @@ struct CaptureRegion {
 
 @MainActor
 final class RegionCapture: NSObject {
+    /// Global AppKit coordinates for placing the result beside the source.
+    private(set) var lastScreenRect: CGRect?
     private var panels: [SelectionPanel] = []
     private var continuation: CheckedContinuation<CaptureRegion?, Never>?
     private var session: UUID?
 
     func select() async throws -> CGImage? {
         cancel()
+        lastScreenRect = nil
         guard !Task.isCancelled else { return nil }
         let id = UUID()
         session = id
@@ -61,6 +74,12 @@ final class RegionCapture: NSObject {
             throw CaptureError.permissionDenied
         }
 
+        // Let WindowServer enumerate the displays while the user draws the
+        // selection. This requests metadata only. No pixels are read yet.
+        let displays = Task {
+            try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        }
+        defer { displays.cancel() }
         let region = try await withTaskCancellationHandler {
             try await chooseRegion(for: id)
         } onCancel: {
@@ -70,19 +89,25 @@ final class RegionCapture: NSObject {
         }
         guard let region, session == id, !Task.isCancelled else { return nil }
 
-        // Capture once, after all overlays are gone. No full-display images are retained.
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let content = try await displays.value
             guard session == id, !Task.isCancelled else { return nil }
             guard let display = content.displays.first(where: { $0.displayID == region.displayID }) else {
                 throw CaptureError.displayUnavailable
             }
-            let filter = SCContentFilter(display: display, excludingWindows: [])
+            // The panels have been ordered out. Also exclude this app to avoid
+            // a stale overlay if the compositor has not presented its next frame.
+            let ownApp = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+            let filter = SCContentFilter(display: display, excludingApplications: ownApp, exceptingWindows: [])
             let config = region.configuration(scale: CGFloat(filter.pointPixelScale))
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-            return session == id && !Task.isCancelled ? image : nil
-        } catch let error as SCStreamError where error.code == .userDeclined {
-            throw CaptureError.permissionDenied
+            guard session == id, !Task.isCancelled else { return nil }
+            lastScreenRect = region.screenRect
+            return image
+        } catch {
+            guard session == id, !Task.isCancelled else { return nil }
+            if (error as? SCStreamError)?.code == .userDeclined { throw CaptureError.permissionDenied }
+            throw error
         }
     }
 
