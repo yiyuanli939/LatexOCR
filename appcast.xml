@@ -1,0 +1,20 @@
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>LatexOCR</title>
+        <sparkle:bundleIdentifier>org.latexocr.LatexOCR</sparkle:bundleIdentifier>
+        <item>
+            <title>0.6.2</title>
+            <pubDate>Tue, 15 Dec 2026 14:23:55 -0500</pubDate>
+            <sparkle:version>10</sparkle:version>
+            <sparkle:shortVersionString>0.6.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.2/LatexOCR-0.6.2-macOS-arm64.zip" length="9679405" type="application/octet-stream" sparkle:edSignature="v7n+wC2pEFpeXoM7hTqMWU2VEQsm7Uj0dqCkqYDdyG28LQmCXMkR4l4B7Zn/8vl+HNrwemoOYTw96l35EciFAQ=="></enclosure>
+        </item>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: PDjYDRpZqy5V7lf6/EmP2yEmuMVsIC7/g0DEI8AKuiTFM6rGd50P2p9Ab5OpyzSvhsiEVjcdrOIhSfI5snvNDA==
+length: 1219
+-->
