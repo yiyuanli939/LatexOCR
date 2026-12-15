@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 enum RecognitionError: LocalizedError {
@@ -34,7 +35,7 @@ enum RecognitionError: LocalizedError {
 /// All network requests are explicit, fixed-revision downloads. No image is sent.
 struct ModelStore: Sendable {
     static let support = URL.applicationSupportDirectory.appending(path: "LatexOCR", directoryHint: .isDirectory)
-    fileprivate typealias Artifact = (name: String, size: Int64, hash: String)
+    typealias Artifact = (name: String, size: Int64, hash: String)
 
     /// Raw values are also existing on-disk directory names. CLI slugs and
     /// display titles can change without invalidating installed downloads.
@@ -183,6 +184,37 @@ struct ModelStore: Sendable {
         model.files.allSatisfy { Self.hasExpectedSize(directory.appending(path: $0.name), bytes: $0.size) }
     }
 
+    /// Logical bytes of known regular files, including partial installations.
+    var localSize: Int64 {
+        guard (try? LocalFolder.metadata(directory))?.isDirectory == true else { return 0 }
+        return model.files.reduce(0) { size, file in
+            guard let item = try? LocalFolder.metadata(directory.appending(path: file.name)),
+                  item.isRegular else { return size }
+            return size + item.st_size
+        }
+    }
+
+    func importLocal(from source: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+        try await ModelDisk.shared.perform {
+            try managedFolder().install(from: source, progress: progress)
+        }
+    }
+
+    func moveToTrash() async throws {
+        try await ModelDisk.shared.perform {
+            try managedFolder().moveToTrash { url in
+                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            }
+        }
+    }
+
+    private func managedFolder() throws -> LocalFolder {
+        let folder = LocalFolder(support: Self.support, model: model, files: model.files)
+        // Custom locations used for loading or validation are never removal targets.
+        guard directory == folder.directory else { throw ModelFileError.unsafeLocation }
+        return folder
+    }
+
     private static func hasExpectedSize(_ url: URL, bytes: Int64) -> Bool {
         let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         return values?.isRegularFile == true && values?.fileSize == Int(bytes)
@@ -230,7 +262,7 @@ struct ModelStore: Sendable {
         }
     }
 
-    static func digest(_ url: URL, prefix: Int? = nil) throws -> String {
+    static func digest(_ url: URL, prefix: Int? = nil, read: (Int64) -> Void = { _ in }) throws -> String {
         try Task.checkCancellation()
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
@@ -242,13 +274,18 @@ struct ModelStore: Sendable {
                   !chunk.isEmpty else { break }
             hash.update(data: chunk)
             remaining -= chunk.count
+            read(Int64(chunk.count))
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     func download(progress: @escaping @Sendable (Double) -> Void) async throws {
         try Task.checkCancellation()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if directory == ModelStore(model: model).directory {
+            try managedFolder().prepareDownload()
+        } else {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
         try checkDirectory()
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
@@ -292,6 +329,214 @@ struct ModelStore: Sendable {
                 try FileManager.default.moveItem(at: temporary, to: target)
             }
             progress(Double(completed) / total)
+        }
+    }
+}
+
+// Keep disk work off the main actor and propagate cancellation into each chunk.
+private actor ModelDisk {
+    static let shared = ModelDisk()
+
+    func perform(_ operation: @Sendable () throws -> Void) throws {
+        try Task.checkCancellation()
+        try operation()
+    }
+}
+
+private enum ModelFileError: LocalizedError {
+    case unsafeLocation, invalidSource, invalidFile(String), unavailableTrash
+
+    var errorDescription: String? {
+        switch self {
+        case .unsafeLocation:
+            return L("Check the local model folder. It must be a regular folder without links.",
+                     "请检查本机模型目录。请使用普通文件夹，不要使用符号链接。")
+        case .invalidSource:
+            return L("Choose a separate, unpacked model folder.", "请选择单独解压的模型文件夹。")
+        case .invalidFile(let name):
+            return L("Missing or incorrect file “\(name)”. Check the model version and precision.",
+                     "缺少「\(name)」或文件校验失败。请核对模型版本和精度。")
+        case .unavailableTrash:
+            return L("Couldn’t move the model to the Trash. Check folder permissions and try again.",
+                     "无法将模型移到废纸篓。请检查文件夹权限后重试。")
+        }
+    }
+}
+
+private extension stat {
+    var isDirectory: Bool { st_mode & S_IFMT == S_IFDIR }
+    var isRegular: Bool { st_mode & S_IFMT == S_IFREG }
+}
+
+extension ModelStore {
+    struct LocalFolder {
+        let support: URL
+        let model: Model
+        let files: [Artifact]
+        private var root: URL { support.appending(path: "Models", directoryHint: .isDirectory) }
+        var directory: URL { root.appending(path: model.rawValue, directoryHint: .isDirectory) }
+
+        private struct Identity: Equatable {
+            let device: dev_t
+            let inode: ino_t
+
+            init(_ info: stat) {
+                device = info.st_dev
+                inode = info.st_ino
+            }
+        }
+
+        // lstat also distinguishes dangling symlinks from missing files.
+        fileprivate static func metadata(_ url: URL) throws -> stat? {
+            var info = stat()
+            if lstat(url.path, &info) == 0 { return info }
+            if errno == ENOENT { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+
+        private func checkParents(create: Bool) throws {
+            for parent in [support, root] {
+                if try Self.metadata(parent) == nil, create {
+                    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: parent == support)
+                }
+                guard try Self.metadata(parent)?.isDirectory == true else { throw ModelFileError.unsafeLocation }
+            }
+        }
+
+        func prepareDownload() throws {
+            try checkParents(create: true)
+            if try Self.metadata(directory) == nil {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            }
+            guard try Self.metadata(directory)?.isDirectory == true else { throw ModelFileError.unsafeLocation }
+            for file in files {
+                if let item = try Self.metadata(directory.appending(path: file.name)), !item.isRegular {
+                    throw ModelFileError.invalidFile(file.name)
+                }
+            }
+        }
+
+        // Loading allows harmless extras. Replacing or trashing a directory
+        // requires every entry, including hidden entries, to belong to this model.
+        private func checkContents(_ folder: URL, complete: Bool = false) throws -> Identity? {
+            guard let info = try Self.metadata(folder) else { return nil }
+            guard info.isDirectory else { throw ModelFileError.unsafeLocation }
+            var expected = Set(files.map(\.name))
+            for entry in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+                try Task.checkCancellation()
+                guard expected.remove(entry.lastPathComponent) != nil, try Self.metadata(entry)?.isRegular == true else {
+                    throw RecognitionError.unexpectedFile(entry.lastPathComponent, model.rawValue)
+                }
+            }
+            if complete, let missing = expected.first { throw ModelFileError.invalidFile(missing) }
+            return Identity(info)
+        }
+
+        private func cleanUp(_ staged: URL, matching identity: Identity) {
+            // Never recursively remove a folder that another process may have changed.
+            guard let info = try? Self.metadata(staged), info.isDirectory, Identity(info) == identity else { return }
+            for file in files {
+                let url = staged.appending(path: file.name)
+                if (try? Self.metadata(url))?.isRegular == true { _ = unlink(url.path) }
+            }
+            _ = rmdir(staged.path)
+        }
+
+        func moveToTrash(using trash: (URL) throws -> Void) throws {
+            try Task.checkCancellation()
+            try checkParents(create: false)
+            guard try checkContents(directory) != nil else { throw RecognitionError.missingModel }
+            try Task.checkCancellation()
+            do { try trash(directory) }
+            catch { throw ModelFileError.unavailableTrash }
+        }
+
+        func install(from source: URL, progress: @Sendable (Double) -> Void) throws {
+            try Task.checkCancellation()
+            guard source.isFileURL, let origin = try Self.metadata(source), origin.isDirectory else {
+                throw ModelFileError.invalidSource
+            }
+            let sourcePath = source.resolvingSymlinksInPath().pathComponents
+            let targetPath = directory.resolvingSymlinksInPath().pathComponents
+            guard !sourcePath.starts(with: targetPath), !targetPath.starts(with: sourcePath) else {
+                throw ModelFileError.invalidSource
+            }
+            for file in files {
+                guard let item = try Self.metadata(source.appending(path: file.name)),
+                      item.isRegular, item.st_size == file.size else {
+                    throw ModelFileError.invalidFile(file.name)
+                }
+            }
+
+            try checkParents(create: true)
+            let replacing = try checkContents(directory)
+            guard replacing != Identity(origin) else { throw ModelFileError.invalidSource }
+            let staged = root.appending(path: ".import-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            guard let prepared = try checkContents(staged) else { throw ModelFileError.unsafeLocation }
+            var cleanupTarget = prepared
+            defer { cleanUp(staged, matching: cleanupTarget) }
+
+            // Verify bytes read back from disk, not just the source buffer.
+            let total = files.reduce(Int64(0)) { $0 + 2 * $1.size }
+            var completed: Int64 = 0
+            func advance(_ count: Int64) {
+                completed += count
+                if completed < total { progress(Double(completed) / Double(total)) }
+            }
+            for file in files {
+                try Task.checkCancellation()
+                try copy(file, from: source, to: staged, copied: advance)
+            }
+            for file in files {
+                let target = staged.appending(path: file.name)
+                guard let info = try Self.metadata(target), info.isRegular, info.st_size == file.size,
+                      try ModelStore.digest(target, read: advance) == file.hash else {
+                    throw ModelFileError.invalidFile(file.name)
+                }
+            }
+
+            try checkParents(create: false)
+            guard try checkContents(staged, complete: true) == prepared, try checkContents(directory) == replacing else {
+                throw ModelFileError.unsafeLocation
+            }
+            try Task.checkCancellation()
+            // Both names are on the same volume. Never expose a half-imported
+            // checkpoint or remove the active folder before the commit succeeds.
+            let flags = UInt32(replacing != nil ? RENAME_SWAP : RENAME_EXCL)
+            guard renamex_np(staged.path, directory.path, flags) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            if let replacing { cleanupTarget = replacing }
+            progress(1)
+        }
+
+        private func copy(_ file: Artifact, from source: URL, to staged: URL,
+                          copied: (Int64) -> Void) throws {
+            let input = source.appending(path: file.name)
+            let fd = open(input.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+            guard fd >= 0 else { throw ModelFileError.invalidFile(file.name) }
+            let reader = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { try? reader.close() }
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.isRegular, info.st_size == file.size else {
+                throw ModelFileError.invalidFile(file.name)
+            }
+            let target = staged.appending(path: file.name)
+            let out = open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+            guard out >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            let writer = FileHandle(fileDescriptor: out, closeOnDealloc: true)
+            var size: Int64 = 0
+            while let data = try reader.read(upToCount: 4 * 1024 * 1024), !data.isEmpty {
+                try Task.checkCancellation()
+                size += Int64(data.count)
+                guard size <= file.size else { throw ModelFileError.invalidFile(file.name) }
+                try writer.write(contentsOf: data)
+                copied(Int64(data.count))
+            }
+            try writer.close()
+            guard size == file.size else { throw ModelFileError.invalidFile(file.name) }
         }
     }
 }

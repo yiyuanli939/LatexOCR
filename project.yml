@@ -24,10 +24,10 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: 0.6.3
-    CURRENT_PROJECT_VERSION: 11
-targets:
-  LatexOCR:
+    MARKETING_VERSION: 0.6.4
+    CURRENT_PROJECT_VERSION: 12
+targetTemplates:
+  NativeApp:
     type: application
     platform: macOS
     sources:
@@ -50,13 +50,41 @@ targets:
       - package: mlx-swift-lm
         product: MLXLMCommon
       - package: KeyboardShortcuts
-      - package: Sparkle
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.latexocr.LatexOCR
-        INFOPLIST_FILE: Resources/Info.plist
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         ENABLE_HARDENED_RUNTIME: YES
+targets:
+  LatexOCR:
+    templates: [NativeApp]
+    dependencies:
+      - package: Sparkle
+    settings:
+      base:
+        INFOPLIST_FILE: Resources/Info.plist
+  LatexOCRStore:
+    templates: [NativeApp]
+    productName: LatexOCR
+    sources:
+      - path: Resources/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    entitlements:
+      path: Resources/LatexOCRStore.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.files.user-selected.read-write: true
+        com.apple.security.network.client: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.latexocr.LatexOCR.store
+        PRODUCT_NAME: LatexOCR
+        PRODUCT_MODULE_NAME: LatexOCRStore
+        INFOPLIST_FILE: Resources/AppStore-Info.plist
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAC_APP_STORE"
+        ENABLE_APP_SANDBOX: YES
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
   LatexOCRTests:
     type: bundle.unit-test
     platform: macOS
@@ -79,3 +107,9 @@ schemes:
         LatexOCRTests: [test]
     test:
       targets: [LatexOCRTests]
+  LatexOCRStore:
+    build:
+      targets:
+        LatexOCRStore: all
+    archive:
+      config: Release

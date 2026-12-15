@@ -1,3 +1,4 @@
+#if !MAC_APP_STORE
 import AppKit
 import Combine
 import Sparkle
@@ -66,3 +67,4 @@ final class AppUpdates: NSObject, ObservableObject, @MainActor SPUStandardUserDr
         reminder(false)
     }
 }
+#endif

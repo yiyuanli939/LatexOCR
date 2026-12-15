@@ -34,6 +34,7 @@ struct PreferencesView: View {
         }
         .task(id: model.page == .models && model.panelVisible) {
             guard model.page == .models, model.panelVisible else { return }
+            model.refreshModelSizes()
             while !Task.isCancelled {
                 metrics = ResourceMetrics.sample()
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -94,7 +95,13 @@ struct PreferencesView: View {
         }
         Text(L("Only LaTeX is saved. Images stay in memory. Turning history off deletes saved formulas.", "只保留 LaTeX 源码，不保存截图。关闭历史记录会删除已保存的公式。"))
             .font(.caption).foregroundStyle(Ink.quiet).padding(.top, 10).fixedSize(horizontal: false, vertical: true)
+        #if !MAC_APP_STORE
         UpdatePreferences(updates: model.updates).padding(.top, 15)
+        #endif
+        HStack(spacing: 20) {
+            Link(L("Privacy policy", "隐私政策"), destination: URL(string: "https://github.com/yiyuanli939/LatexOCR/blob/main/Docs/Privacy.md")!)
+            Link(L("Help and support", "使用帮助"), destination: URL(string: "https://github.com/yiyuanli939/LatexOCR/blob/main/Docs/Support.md")!)
+        }.font(.caption).padding(.top, 14)
     }
 
     @ViewBuilder private var formats: some View {
@@ -189,8 +196,23 @@ struct PreferencesView: View {
                 choice(L("Retry with", "重试模型"), selection: Binding(get: { model.models.retry }, set: model.selectRetry), retry: true)
             }.disabled(model.job != nil).padding(.bottom, 12)
         }
+        HStack {
+            if model.modelOperation != nil {
+                ModelProgress(model: model)
+            } else {
+                Text(model.restoredDefaults ? L("Defaults restored", "已恢复默认模型") : L("Model library", "本地模型"))
+                    .inkCaption()
+                Spacer(minLength: 2)
+                ModelActions(model: model)
+            }
+        }.frame(minHeight: 33)
         Hairline()
-        ForEach(ModelStore.Model.allCases, id: \.self) { reader in
+        ForEach(ModelSelection.defaultModels, id: \.self) { reader in
+            modelRow(reader)
+            Hairline()
+        }
+        Text(L("Other models", "其他模型")).inkCaption().padding(.top, 12).padding(.bottom, 3)
+        ForEach(ModelStore.Model.allCases.filter { !$0.isPaddle }, id: \.self) { reader in
             modelRow(reader)
             Hairline()
         }
@@ -247,26 +269,96 @@ struct PreferencesView: View {
 
     private func modelRow(_ reader: ModelStore.Model) -> some View {
         let installed = model.models.installed.contains(reader)
-        return HStack(spacing: 10) {
+        let size = model.modelSizes[reader] ?? 0
+        let verified = model.verifiedModel == reader || (reader.isPaddle && model.restoredDefaults)
+        return HStack(spacing: 8) {
             Image(systemName: installed ? "checkmark" : "arrow.down.to.line")
                 .foregroundStyle(installed ? Ink.jade : Ink.quiet).font(.system(size: 12, weight: .medium))
                 .frame(width: 15).accessibilityLabel(installed ? L("Installed", "已安装") : L("Available", "可下载"))
-            Text(reader.title).font(.system(size: 12.5, weight: .medium))
-            Spacer()
-            if model.job == .downloading && model.downloading == reader {
-                ProgressView(value: model.progress).frame(width: 85)
+            Text(reader.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+            if reader == .preferred {
+                Text(L("Default", "默认")).font(.caption).foregroundStyle(Ink.jade)
+            }
+            Spacer(minLength: 0)
+            Text(reader.sizeLabel).font(.system(size: 12).monospacedDigit()).foregroundStyle(Ink.quiet)
+            Button(verified ? L("Verified", "已验证") : installed ? L("Verify", "验证") : L("Download", "下载")) {
+                model.install(reader)
+            }
+            .disabled(model.job != nil)
+            .accessibilityLabel((installed ? L("Verify ", "验证 ") : L("Download ", "下载 ")) + reader.title)
+            .frame(width: 84, alignment: .trailing)
+            Button { confirmRemoval(reader, size: size) } label: {
+                Image(systemName: "trash").frame(width: 24, height: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(Ink.quiet)
+            .disabled(model.job != nil || size == 0).opacity(size == 0 ? 0 : 1)
+            .accessibilityHidden(size == 0)
+            .help(L("Move \(reader.title) to the Trash", "将 \(reader.title) 移到废纸篓"))
+            .accessibilityLabel(L("Remove \(reader.title)", "移除 \(reader.title)"))
+        }.frame(height: 35)
+    }
+
+    private func confirmRemoval(_ reader: Workspace.Model, size: Int64) {
+        let bytes = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+        let alert = NSAlert()
+        alert.messageText = L("Remove \(reader.title)?", "移除 \(reader.title)？")
+        var message = L("Move \(bytes) to the Trash. You can download this model again.",
+                        "将 \(bytes) 的本地文件移到废纸篓。之后可以重新下载。")
+        if model.models.primary == reader && model.models.installed.contains(reader) {
+            if let next = model.models.installed.first(where: { $0 != reader }) {
+                message += L(" \(next.title) will become the primary model.", "主模型将切换为 \(next.title)。")
+            } else {
+                message += L(" Install a model to recognize new images.", "再次识别前需要安装模型。")
+            }
+        }
+        alert.informativeText = message
+        alert.addButton(withTitle: L("Cancel", "取消")).keyEquivalent = "\r"
+        alert.addButton(withTitle: L("Move to Trash", "移到废纸篓")).hasDestructiveAction = true
+        if alert.runModal() == .alertSecondButtonReturn { model.removeModel(reader) }
+    }
+}
+
+struct ModelActions: View {
+    @ObservedObject var model: Workspace
+    @State private var confirmRestore = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(L("Import folder…", "从本地导入…"), systemImage: "folder") {
+                let panel = NSOpenPanel()
+                panel.canChooseFiles = false
+                panel.canChooseDirectories = true
+                panel.allowsMultipleSelection = false
+                panel.resolvesAliases = false
+                panel.prompt = L("Import", "导入")
+                panel.message = L("Choose a complete folder for one listed model. Files are copied and verified on this Mac.",
+                                  "请选择列表中某个模型的完整文件夹。应用会在本机复制并校验文件。")
+                if panel.runModal() == .OK, let url = panel.url { model.importModel(from: url) }
+            }
+            Button(L("Restore defaults…", "恢复默认模型…"), systemImage: "arrow.counterclockwise") { confirmRestore = true }
+                .alert(L("Restore both PaddleOCR models?", "恢复两款 PaddleOCR 模型？"), isPresented: $confirmRestore) {
+                    Button(L("Restore", "恢复"), action: model.restoreDefaultModels)
+                    Button(L("Cancel", "取消"), role: .cancel) {}
+                } message: {
+                    Text(L("Download missing or damaged files from Hugging Face (up to 2.9 GB). Use 8-bit as primary and BF16 for retries. Other models stay installed.",
+                           "从 Hugging Face 重新下载缺失或损坏的文件（最多 2.9 GB）。恢复后用 8-bit 识别、BF16 重试。其他模型会保留。"))
+                }
+        }.disabled(model.job != nil)
+    }
+}
+
+struct ModelProgress: View {
+    @ObservedObject var model: Workspace
+    var body: some View {
+        if let operation = model.modelOperation {
+            let title = operation.title(for: model.downloading)
+            Text(title).font(.system(size: 12.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.88)
+            if operation != .remove {
+                ProgressView(value: model.progress).frame(minWidth: 44, maxWidth: 110).accessibilityLabel(title)
                 Text(model.progress.formatted(.percent)).font(.caption.monospacedDigit())
                 Button(L("Cancel", "取消"), action: model.cancelJob)
-            } else {
-                Text(reader.sizeLabel).font(.system(size: 12).monospacedDigit()).foregroundStyle(Ink.quiet)
-                Button(model.verifiedModel == reader ? L("Verified", "已验证") : installed ? L("Verify", "验证") : L("Download", "下载")) {
-                    model.install(reader)
-                }
-                    .disabled(model.job != nil)
-                    .accessibilityLabel((installed ? L("Verify ", "验证 ") : L("Download ", "下载 ")) + reader.title)
-                    .frame(width: 88, alignment: .trailing)
             }
-        }.frame(height: 35)
+        }
     }
 }
 
@@ -317,6 +409,7 @@ struct HistoryView: View {
     }
 }
 
+#if !MAC_APP_STORE
 private struct UpdatePreferences: View {
     @ObservedObject var updates: AppUpdates
 
@@ -341,3 +434,4 @@ private struct UpdatePreferences: View {
         }.font(.system(size: 13)).toggleStyle(.switch).controlSize(.small)
     }
 }
+#endif

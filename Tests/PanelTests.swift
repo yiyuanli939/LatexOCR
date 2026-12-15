@@ -5,7 +5,9 @@ import XCTest
 
 @MainActor
 final class PanelTests: XCTestCase {
-    private func exercise(_ test: @MainActor (Workspace, NSPasteboard) async throws -> Void) async throws {
+    private func exercise(installed: [Workspace.Model]? = nil,
+                          operation: @escaping ModelOperation.Execute = ModelOperation.perform,
+                          _ test: @MainActor (Workspace, NSPasteboard) async throws -> Void) async throws {
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         let clipboard = NSPasteboard.withUniqueName()
@@ -14,13 +16,81 @@ final class PanelTests: XCTestCase {
             clipboard.releaseGlobally()
         }
         let workspace = Workspace(clipboard: clipboard, defaults: defaults,
-                                  history: FormulaHistory(url: FileManager.default.temporaryDirectory.appending(path: name)))
+                                  history: FormulaHistory(url: FileManager.default.temporaryDirectory.appending(path: name)),
+                                  installedModels: installed, performModelOperation: operation)
         defer {
             workspace.cancelJob()
             workspace.releaseMemory()
             workspace.clearHistory()
         }
         try await test(workspace, clipboard)
+    }
+
+    private func waitForModelJob(_ workspace: Workspace) async throws {
+        for _ in 0..<200 where workspace.job != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(workspace.job)
+        XCTAssertNil(workspace.modelOperation)
+    }
+
+    func testRestoreBothDefaultsAndRemoveLastModelPreservesSource() async throws {
+        var calls = [Workspace.Model]()
+        try await exercise(installed: [], operation: { operation, model, progress in
+            calls.append(model)
+            XCTAssertTrue(operation == .restore || operation == .remove)
+            progress(1)
+        }) { workspace, board in
+            workspace.page = .models
+            workspace.restoreDefaultModels()
+            workspace.removeModel(.glm)
+            try await self.waitForModelJob(workspace)
+            XCTAssertEqual(calls, [.paddle, .paddleBF16])
+            XCTAssertEqual(workspace.models.primary, .paddle)
+            XCTAssertEqual(workspace.models.retry, .paddleBF16)
+            XCTAssertTrue(workspace.restoredDefaults)
+            workspace.restore("x^2")
+            for model in ModelSelection.defaultModels {
+                workspace.removeModel(model)
+                try await self.waitForModelJob(workspace)
+            }
+            XCTAssertFalse(workspace.ready)
+            XCTAssertFalse(workspace.restoredDefaults)
+            XCTAssertTrue(workspace.hasResult)
+            workspace.copy()
+            XCTAssertEqual(board.string(forType: .string), "x^2")
+            workspace.snip()
+            XCTAssertEqual(workspace.page, .models)
+        }
+    }
+
+    func testPartialRestoreDoesNotChangePrimaryOrRetry() async throws {
+        try await exercise(installed: [.glm], operation: { _, model, _ in
+            if model == .paddleBF16 { throw RecognitionError.missingModel }
+        }) { workspace, _ in
+            workspace.restoreDefaultModels()
+            try await self.waitForModelJob(workspace)
+            XCTAssertEqual(workspace.models.installed, [.paddle, .glm])
+            XCTAssertEqual(workspace.models.primary, .glm)
+            XCTAssertEqual(workspace.models.retry, .glm)
+            XCTAssertFalse(workspace.restoredDefaults)
+            XCTAssertTrue(workspace.error?.contains("BF16") == true)
+        }
+    }
+
+    func testCancellingRestoreKeepsExclusiveAccessUntilItStops() async throws {
+        var calls = [Workspace.Model]()
+        try await exercise(installed: [.glm, .qwen], operation: { _, model, _ in
+            calls.append(model)
+            try await Task.sleep(for: .seconds(20))
+        }) { workspace, _ in
+            workspace.restoreDefaultModels()
+            for _ in 0..<100 where calls.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            workspace.cancelJob()
+            workspace.install(.qwen4B)
+            try await self.waitForModelJob(workspace)
+            XCTAssertEqual(calls, [.paddle])
+            XCTAssertNil(workspace.error)
+            XCTAssertEqual(workspace.models.installed, [.glm, .qwen])
+        }
     }
 
     func testAlternateTypesettingCopiesPrimaryWithoutRetry() async throws {
@@ -211,8 +281,10 @@ final class PanelTests: XCTestCase {
                 XCTAssertEqual(view.bounds.size, frame.size)
                 let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: frame))
                 view.cacheDisplay(in: frame, to: rep)
-                let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-                let item = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+                let store = name.hasPrefix("store-")
+                let data = try XCTUnwrap(rep.representation(using: store ? .jpeg : .png,
+                                                           properties: store ? [.compressionFactor: 1.0] : [:]))
+                let item = XCTAttachment(data: data, uniformTypeIdentifier: store ? "public.jpeg" : "public.png")
                 item.name = name
                 item.lifetime = .keepAlways
                 add(item)
@@ -224,6 +296,7 @@ final class PanelTests: XCTestCase {
             try await shot("night", .darkAqua)
             workspace.page = .models
             try await shot("models")
+            try await shot("store-models", size: CGSize(width: 640, height: 400))
             try await shot("models-small", size: WorkspaceView.minimumSize)
             workspace.page = .settings
             try await shot("settings")
@@ -235,6 +308,8 @@ final class PanelTests: XCTestCase {
             try await shot("settings-cn")
             workspace.page = .models
             try await shot("models-cn")
+            try await shot("store-models-cn", size: CGSize(width: 640, height: 400))
+            try await shot("models-cn-small", .darkAqua, size: WorkspaceView.minimumSize)
             workspace.page = .formula
             try await shot("home-cn")
             workspace.language = .english
@@ -244,6 +319,7 @@ final class PanelTests: XCTestCase {
                 for _ in 0..<600 where workspace.job != nil { try await Task.sleep(for: .milliseconds(50)) }
                 try await shot("result")
                 try await shot("result-dark", .darkAqua)
+                try await shot("store-result", size: CGSize(width: 640, height: 400))
                 let source = workspace.latex
                 workspace.chooseFormat(.display)
                 try await shot("result-small", size: WorkspaceView.minimumSize)
@@ -255,6 +331,7 @@ final class PanelTests: XCTestCase {
                 try await shot("result-cn-small", .darkAqua, size: WorkspaceView.minimumSize)
                 try await shot("result-cn")
                 try await shot("result-cn-dark", .darkAqua)
+                try await shot("store-result-cn", size: CGSize(width: 640, height: 400))
                 workspace.language = .english
                 workspace.keepHistory = true
                 workspace.copy()

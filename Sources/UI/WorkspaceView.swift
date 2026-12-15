@@ -21,7 +21,7 @@ struct WorkspaceView: View {
                 case .history: HistoryView(model: model)
                 case .settings, .models: PreferencesView(model: model)
                 case .formula:
-                    if model.job == .downloading || !model.ready { setup }
+                    if model.job == .downloading || (!model.ready && (!model.hasResult || model.atStart)) { setup }
                     else if model.job == .importing { busy(L("Opening image", "正在打开图像")) }
                     else if model.hasResult && !model.atStart { result }
                     else { start }
@@ -107,9 +107,11 @@ struct WorkspaceView: View {
     @ViewBuilder private var exportOptions: some View {
         Button(L("Copy MathML", "复制 MathML"), systemImage: "doc.on.doc") { model.copy(mathML: true) }
             .disabled(!model.canExport)
+        #if !MAC_APP_STORE
         Button(L("Export Word Equation…", "导出 Word 公式…"), systemImage: "doc.badge.arrow.up", action: model.exportWord)
             .disabled(!WordExporter.available || !model.canExport)
             .help(L("Requires Microsoft Word in Applications", "需在“应用程序”中安装 Microsoft Word"))
+        #endif
     }
 
     private func section(_ label: String, _ page: Workspace.Page) -> some View {
@@ -200,19 +202,10 @@ struct WorkspaceView: View {
     }
 
     private var setup: some View {
-        VStack(spacing: 17) {
-            TeXMark(size: 39, full: true)
+        VStack(spacing: 12) {
+            if model.error == nil { TeXMark(size: 39, full: true) }
             if model.job == .downloading {
-                let name = model.downloading.title
-                let status = model.verifying
-                    ? L("Verifying \(name)", "正在验证 \(name)")
-                    : L("Downloading \(name)", "正在下载 \(name)")
-                Text(status).font(Ink.roman(18))
-                ProgressView(value: model.progress).frame(width: 300).accessibilityLabel(status)
-                HStack {
-                    Text(model.progress.formatted(.percent)).monospacedDigit()
-                    Button(L("Cancel", "取消"), action: model.cancelJob)
-                }
+                ModelProgress(model: model)
             } else {
                 Text(L("Choose one model for offline recognition.", "选择离线识别模型")).font(Ink.roman(18))
                 Picker(L("Model", "模型"), selection: $firstDownload) {
@@ -222,6 +215,7 @@ struct WorkspaceView: View {
                 }.labelsHidden().frame(width: 300)
                 Button(L("Download · \(firstDownload.sizeLabel)", "下载 · \(firstDownload.sizeLabel)")) { model.install(firstDownload) }
                     .buttonStyle(InkButton(kind: .main))
+                ModelActions(model: model)
                 Text(L("Downloads from Hugging Face. Images stay on your Mac.", "模型从 Hugging Face 下载，图像仅在本机处理。"))
                     .font(.caption).foregroundStyle(Ink.quiet)
             }
@@ -326,7 +320,7 @@ struct WorkspaceView: View {
                     if model.alternate != nil {
                         Button(L("Switch result", "切换结果"), systemImage: "arrow.left.arrow.right", action: model.switchResult)
                     }
-                    if let source = model.source {
+                    if model.ready, let source = model.source {
                         Button(L("Retry", "重试"), systemImage: "arrow.clockwise") { model.recognize(source, retry: true) }
                             .help(L("Retry with \(model.models.retry.title)", "用 \(model.models.retry.title) 重试"))
                         let retryLabel = L("Retry with another model", "使用其他模型重试")
@@ -378,8 +372,10 @@ struct WorkspaceView: View {
                 }
                 Divider()
             }
+            #if !MAC_APP_STORE
             Button(L("Export Word Equation…", "导出 Word 公式…"), systemImage: "doc.badge.arrow.up", action: model.exportWord)
                 .disabled(!WordExporter.available || !model.canExport)
+            #endif
             Button(L("Copy Settings…", "复制设置…")) { model.page = .settings }
         } label: {
             Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
@@ -387,7 +383,7 @@ struct WorkspaceView: View {
         }
         .inkMenu()
         .accessibilityLabel(L("More copy options", "更多复制选项"))
-        .help(L("Copy settings and Word export", "复制设置与 Word 导出"))
+        .help(L("More copy options", "更多复制选项"))
     }
 
     private var formatBar: some View {

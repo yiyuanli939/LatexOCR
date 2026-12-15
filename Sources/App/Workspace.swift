@@ -46,8 +46,13 @@ final class Workspace: ObservableObject {
     @Published var atStart = false
     @Published var panelVisible = true
     @Published private(set) var verifiedModel: Model?
-    @Published private(set) var verifying = false
+    @Published private(set) var modelOperation: ModelOperation?
+    @Published private(set) var restoredDefaults = false
+    @Published private(set) var modelSizes: [Model: Int64] = [:]
+    private let performModelOperation: ModelOperation.Execute
+    #if !MAC_APP_STORE
     let updates = AppUpdates()
+    #endif
     private let capture = RegionCapture()
     private let shortcutGate = CaptureShortcutGate()
     private var selectionID: UUID?
@@ -138,14 +143,17 @@ final class Workspace: ObservableObject {
     var canExport: Bool { current?.preview?.mathML.isEmpty == false }
 
     init(clipboard: NSPasteboard = .general, defaults: UserDefaults = .standard,
-         history: FormulaHistory = FormulaHistory()) {
+         history: FormulaHistory = FormulaHistory(),
+         installedModels: [Model]? = nil,
+         performModelOperation: @escaping ModelOperation.Execute = ModelOperation.perform) {
+        self.performModelOperation = performModelOperation
         self.clipboard = clipboard
         self.defaults = defaults
         self.history = history
         language = .preference(in: defaults)
         lifetime = ModelResidency.Interval(rawValue: defaults.object(forKey: "modelLifetime") as? Int ?? 120) ?? .short
         models = ModelSelection(defaults: defaults,
-                                installed: Model.allCases.filter { ModelStore(model: $0).installed })
+                                installed: installedModels ?? Model.allCases.filter { ModelStore(model: $0).installed })
         autoCopy = defaults.object(forKey: "autoCopy") as? Bool ?? true
         autoRetry = defaults.object(forKey: "autoRetry") as? Bool ?? true
         hideAfterCopy = defaults.bool(forKey: "hideAfterCopy")
@@ -166,6 +174,7 @@ final class Workspace: ObservableObject {
 
     func selectPrimary(_ model: Model) {
         guard job == nil, model != models.primary, models.installed.contains(model) else { return }
+        restoredDefaults = false
         releaseMemory()
         models.selectPrimary(model)
         if lifetime == .always { warmUp() }
@@ -173,6 +182,7 @@ final class Workspace: ObservableObject {
 
     func selectRetry(_ model: Model) {
         guard job == nil else { return }
+        restoredDefaults = false
         models.selectRetry(model)
     }
 
@@ -226,42 +236,92 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func refreshModelSizes() {
+        modelSizes = Dictionary(uniqueKeysWithValues: Model.allCases.map { ($0, ModelStore(model: $0).localSize) })
+    }
+
     func install(_ model: Model) {
-        guard job == nil else { return }
-        let target = ModelStore(model: model)
-        let id = UUID()
-        downloadID = id
-        verifiedModel = nil
-        verifying = target.installed
+        manage(models.installed.contains(model) ? .verify : .download, [model])
+    }
+
+    func restoreDefaultModels() {
+        manage(.restore, ModelSelection.defaultModels)
+    }
+
+    func removeModel(_ model: Model) {
+        manage(.remove, [model])
+    }
+
+    func importModel(from url: URL) {
+        guard job == nil, url.isFileURL else { return }
+        // File sizes only select the manifest. The importer verifies every byte of its staged copy.
+        guard let model = Model.allCases.first(where: { ModelStore(model: $0, directory: url).installed }) else {
+            url.stopAccessingSecurityScopedResource()
+            dismissError()
+            errorMessage = { L("Choose the complete folder for a listed model, including its weights, tokenizer and configuration.",
+                               "请选择列表中某个模型的完整文件夹，包含权重、分词器和配置文件。") }
+            return
+        }
+        manage(.importFolder(url), [model])
+    }
+
+    private func manage(_ operation: ModelOperation, _ targets: [Model]) {
+        guard job == nil, !capturing, let first = targets.first else { return }
+        let wasEmpty = !ready
         let old = pipeline
-        if model == models.primary { releaseMemory() }
-        downloading = target.model
+        let previous = models.primary
+        if targets.contains(previous) { releaseMemory() }
+        switchDeadline = nil
+        verifiedModel = nil
+        restoredDefaults = false
+        modelOperation = operation
+        downloading = first
         progress = 0
         dismissError()
         job = .downloading
-        let report: @Sendable (Double) -> Void = { [weak self] value in
-            Task { @MainActor [weak self] in
-                guard let self, self.job == .downloading, self.downloadID == id else { return }
-                self.progress = max(self.progress, min(value, 1))
-            }
-        }
-        jobTask = Task {
+        jobTask = Task { [self] in
             await old?.value
-            do {
-                try Task.checkCancellation()
-                try await target.download(progress: report)
-                try Task.checkCancellation()
-                guard target.installed else { throw RecognitionError.missingModel }
-                let firstInstall = !ready
-                models.didInstall(model)
-                verifiedModel = model
-                if firstInstall { page = .formula }
-                if model == models.primary && lifetime == .always { job = nil; warmUp() }
-            } catch {
-                if Task.isCancelled { return }
-                self.errorMessage = { error.localizedDescription }
+            defer {
+                if case .importFolder(let url) = operation { url.stopAccessingSecurityScopedResource() }
+                refreshModelSizes()
+                modelOperation = nil
+                jobTask = nil
+                job = nil
+                if lifetime == .always && (targets.contains(previous) || previous != models.primary || wasEmpty) {
+                    warmUp()
+                }
             }
-            job = nil
+            do {
+                for model in targets {
+                    try Task.checkCancellation()
+                    let id = UUID()
+                    downloadID = id
+                    downloading = model
+                    progress = 0
+                    try await performModelOperation(operation, model) { [weak self] value in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.job == .downloading, self.downloadID == id else { return }
+                            self.progress = max(self.progress, min(value, 1))
+                        }
+                    }
+                    // A late cancel must not hide a completed on-disk change.
+                    if operation == .remove { models.didRemove(model) }
+                    else {
+                        models.didInstall(model, chooseRetry: operation != .restore)
+                        verifiedModel = model
+                    }
+                }
+                if operation == .restore {
+                    try Task.checkCancellation()
+                    models.restoreDefaults()
+                    restoredDefaults = true
+                }
+                if wasEmpty && ready { page = .formula }
+            } catch {
+                guard !Task.isCancelled else { return }
+                let failed = downloading.title
+                errorMessage = { failed + " · " + error.localizedDescription }
+            }
         }
     }
 
@@ -286,10 +346,15 @@ final class Workspace: ObservableObject {
         if restoring && restoreAfterCancel && !minimized { showWindow(false) }
     }
 
+    private func showModelSetup() {
+        page = !ready && hasResult && job == nil ? .models : .formula
+        showWindow(true)
+    }
+
     func snip() {
         guard NSApp.modalWindow == nil else { return }
         if capturing { cancelSelection(restoring: true); return }
-        guard ready, job != .downloading else { page = .formula; showWindow(true); return }
+        guard ready, job != .downloading else { showModelSetup(); return }
         cancelJob()
         switchDeadline = nil
         let stamp = clipboard.changeCount
@@ -335,7 +400,7 @@ final class Workspace: ObservableObject {
     }
 
     func openFile() {
-        guard ready, job != .downloading else { page = .formula; showWindow(true); return }
+        guard ready, job != .downloading else { showModelSetup(); return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.canChooseDirectories = false
@@ -346,11 +411,14 @@ final class Workspace: ObservableObject {
 
     func openImage(_ url: URL) {
         guard url.isFileURL else { return }
-        loadImage { try ImagePreprocessor.read(url) }
+        loadImage {
+            defer { url.stopAccessingSecurityScopedResource() }
+            return try ImagePreprocessor.read(url)
+        }
     }
 
     private func loadImage(_ decode: @escaping @Sendable () throws -> CGImage) {
-        guard ready, job != .downloading else { page = .formula; showWindow(true); return }
+        guard ready, job != .downloading else { showModelSetup(); return }
         cancelJob()
         switchDeadline = nil
         minimized = false
@@ -378,19 +446,21 @@ final class Workspace: ObservableObject {
     }
 
     func pasteImage() {
-        guard ready, job != .downloading else { page = .formula; showWindow(true); return }
+        guard ready, job != .downloading else { showModelSetup(); return }
         let types: [NSPasteboard.PasteboardType] = [.png, .tiff, .init("public.jpeg"),
                                                      .init("public.heic"), .init("com.compuserve.gif")]
         if let type = clipboard.availableType(from: types), let data = clipboard.data(forType: type) {
             loadImage { try ImagePreprocessor.read(data) }
-        } else if let path = clipboard.string(forType: .fileURL),
-                  let url = URL(string: path), url.isFileURL {
+        } else if let url = clipboard.readObjects(forClasses: [NSURL.self],
+                                                   options: [.urlReadingFileURLsOnly: true])?.first as? URL,
+                  url.isFileURL {
             openImage(url)
         } else {
             showError(L("Copy an image to the clipboard first.", "请先复制一张图像。"))
         }
     }
 
+    #if !MAC_APP_STORE
     func exportWord() {
         guard let mathML = current?.preview?.mathML, !mathML.isEmpty else { return }
         let dialog = NSSavePanel()
@@ -407,12 +477,19 @@ final class Workspace: ObservableObject {
         }
     }
 
+    #endif
+
     func dismissError() {
         errorMessage = nil
         permissionDenied = false
     }
 
     func cancelJob() {
+        // Keep the operation exclusive until its staging files have been cleaned up.
+        if job == .downloading {
+            if modelOperation != .remove { jobTask?.cancel() }
+            return
+        }
         cancelSelection()
         pipeline?.cancel()
         jobTask?.cancel()
@@ -431,7 +508,7 @@ final class Workspace: ObservableObject {
 
     func recognize(_ image: CGImage, retry: Bool = false, with override: Model? = nil, fromCapture: Bool = false,
                    clipboardAtStart: Int? = nil) {
-        guard job != .downloading else { return }
+        guard job != .downloading, !retry || ready else { return }
         atStart = false
         cancelJob()
         editTask?.cancel()

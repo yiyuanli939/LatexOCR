@@ -89,6 +89,94 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(choice.retry, .paddle)
     }
 
+    func testRemovingModelsPreservesValidChoicesAndReplacesMissingOnes() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var models = ModelSelection(defaults: defaults, installed: ModelStore.Model.allCases)
+        models.selectPrimary(.glm)
+        models.selectRetry(.qwen)
+        models.didRemove(.glmBF16)
+        models.didRemove(.glmBF16)
+        XCTAssertEqual(models.primary, .glm)
+        XCTAssertEqual(models.retry, .qwen)
+        models.didRemove(.glm)
+        XCTAssertEqual(models.primary, .paddle)
+        XCTAssertEqual(models.retry, .qwen)
+        models.didRemove(.qwen)
+        XCTAssertEqual(models.retry, .qwen4B, "Prefer another family before changing precision")
+        let restored = ModelSelection(defaults: defaults, installed: models.installed)
+        XCTAssertEqual(restored.primary, .paddle)
+        XCTAssertEqual(restored.retry, .qwen4B)
+        XCTAssertEqual(defaults.string(forKey: "primaryModel"), restored.primary.slug)
+        XCTAssertEqual(defaults.string(forKey: "retryModel"), restored.retry.slug)
+        models.selectRetry(.paddleBF16)
+        models.didRemove(.paddle)
+        XCTAssertEqual(models.primary, .paddleBF16)
+        XCTAssertEqual(models.retry, .qwen4B, "A distinct retry remains distinct after promotion")
+    }
+
+    func testExplicitSameModelRetrySurvivesRemovalAndReinstall() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var models = ModelSelection(defaults: defaults, installed: ModelSelection.defaultModels)
+        models.selectRetry(.paddle)
+        models.didRemove(.paddle)
+        XCTAssertEqual(models.primary, .paddleBF16)
+        XCTAssertEqual(models.retry, .paddleBF16)
+        var restored = ModelSelection(defaults: defaults, installed: models.installed)
+        restored.didInstall(.paddle)
+        XCTAssertEqual(restored.primary, .paddleBF16)
+        XCTAssertEqual(restored.retry, .paddleBF16)
+    }
+
+    func testRemovingLastModelClearsChoicesAndAllowsFreshInstalls() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var models = ModelSelection(defaults: defaults, installed: ModelSelection.defaultModels)
+        models.selectPrimary(.paddleBF16)
+        models.didRemove(.paddleBF16)
+        XCTAssertEqual(models.primary, .paddle)
+        XCTAssertEqual(models.retry, .paddle)
+        models.didInstall(.paddleBF16)
+        XCTAssertEqual(models.retry, .paddleBF16)
+        models.didRemove(.paddle)
+        models.didRemove(.paddleBF16)
+        XCTAssertTrue(models.installed.isEmpty)
+        XCTAssertEqual(models.primary, .preferred)
+        XCTAssertEqual(models.retry, .preferred)
+        XCTAssertNil(defaults.object(forKey: "primaryModel"))
+        XCTAssertNil(defaults.object(forKey: "retryModel"))
+        var restored = ModelSelection(defaults: defaults, installed: [])
+        restored.didInstall(.qwen)
+        restored.didInstall(.paddle)
+        XCTAssertEqual(restored.primary, .qwen)
+        XCTAssertEqual(restored.retry, .paddle)
+    }
+
+    func testRestoreDefaultModelsRequiresBothDownloadsAndKeepsOtherWeights() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(ModelSelection.defaultModels, [.paddle, .paddleBF16])
+        XCTAssertEqual(Array(ModelStore.Model.allCases.prefix(2)), ModelSelection.defaultModels)
+        var models = ModelSelection(defaults: defaults, installed: [.glm, .paddle])
+        models.selectPrimary(.glm)
+        models.restoreDefaults()
+        XCTAssertEqual(models.primary, .glm)
+        XCTAssertEqual(models.retry, .paddle)
+        models.didInstall(.paddleBF16)
+        models.restoreDefaults()
+        XCTAssertEqual(models.installed, [.paddle, .paddleBF16, .glm])
+        XCTAssertEqual(models.primary, .paddle)
+        XCTAssertEqual(models.retry, .paddleBF16)
+        let restored = ModelSelection(defaults: defaults, installed: models.installed)
+        XCTAssertEqual(restored.primary, .paddle)
+        XCTAssertEqual(restored.retry, .paddleBF16)
+    }
+
     @MainActor
     func testOfflinePreviewAndInvalidSyntax() async throws {
         let renderer = FormulaRenderer()

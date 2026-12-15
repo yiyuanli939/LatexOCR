@@ -8,7 +8,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var window: WorkspacePanel!
     private var workspace: Workspace!
     private let captureItem = NSMenuItem(title: L("Capture Formula", "截取公式"), action: #selector(snip), keyEquivalent: "")
+    #if !MAC_APP_STORE
     private var updateItem: NSMenuItem?
+    #endif
     private var minimizeItem: NSMenuItem?
     private var restartPending = false
     private var autoHide: Task<Void, Never>?
@@ -81,8 +83,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         if workspace.lifetime == .always { workspace.warmUp() }
         present(true)
+        #if !MAC_APP_STORE
         workspace.updates.reminder = { [weak self] pending in self?.updateStatusIcon(pending) }
         workspace.updates.start()
+        #endif
     }
 
     private func scheduleDismissal() {
@@ -130,17 +134,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if workspace.job != .downloading { workspace.cancelJob() }
     }
 
+    #if !MAC_APP_STORE
     private func updateStatusIcon(_ pending: Bool) {
         let symbol = pending ? "arrow.down.circle.fill" : "function"
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "LatexOCR")
         item.button?.toolTip = pending ? L("LatexOCR update available", "LatexOCR 有可用更新") : "LatexOCR"
     }
+    #endif
 
     private func installMenus() {
         if item == nil { item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength) }
         captureItem.menu?.removeItem(captureItem)
         captureItem.title = L("Capture Formula", "截取公式")
+        #if MAC_APP_STORE
+        item.button?.image = NSImage(systemSymbolName: "function", accessibilityDescription: "LatexOCR")
+        item.button?.toolTip = "LatexOCR"
+        #else
         updateStatusIcon(workspace.updates.pending)
+        #endif
         let menu = NSMenu()
         menu.delegate = self
         captureItem.target = self
@@ -162,8 +173,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         add(L("Models…", "模型…"), #selector(models), "cpu")
         add(L("Settings…", "设置…"), #selector(settings), "gearshape", key: ",")
         menu.addItem(.separator())
+        #if !MAC_APP_STORE
         add(L("Check for Updates…", "检查更新…"), #selector(checkUpdates), "arrow.triangle.2.circlepath")
         updateItem = menu.items.last
+        #endif
         add(L("Quit LatexOCR", "退出 LatexOCR"), #selector(quit), "power", key: "q")
         item.menu = menu
 
@@ -190,8 +203,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func menuNeedsUpdate(_ menu: NSMenu) {
         workspace.refreshShortcut()
         minimizeItem?.isHidden = window?.isVisible != true
+        #if !MAC_APP_STORE
         updateItem?.title = workspace.updates.pending
             ? L("Update LatexOCR…", "更新 LatexOCR…") : L("Check for Updates…", "检查更新…")
+        #endif
         captureItem.title = workspace.shortcut.isEmpty || workspace.conflict
             ? L("Capture Formula", "截取公式") : L("Capture Formula", "截取公式") + "     " + workspace.shortcut
     }
@@ -268,7 +283,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         present(true)
     }
     @objc private func minimize() { workspace.minimizeToMenuBar() }
+    #if !MAC_APP_STORE
     @objc private func checkUpdates() { workspace.updates.check() }
+    #endif
     @objc private func settings() { workspace.page = .settings; present(true) }
     @objc private func history() { workspace.page = .history; present(true) }
     @objc private func models() { workspace.page = .models; present(true) }

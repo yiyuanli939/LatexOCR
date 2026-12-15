@@ -36,3 +36,11 @@ python3 Tools/sign-update.py --verify-feed /path/to/appcast.xml /path/to/LatexOC
 ```
 
 Use **Check for Updates…** in a copy of the previous Sparkle-enabled version to test the upgrade. Versions before 0.6.2 require a manual download.
+
+## Mac App Store
+
+Archive the `LatexOCRStore` scheme with a separate Derived Data directory. Supply the Apple developer team in Xcode or through `DEVELOPMENT_TEAM`. Use automatic signing for the registered `org.latexocr.LatexOCR.store` identifier and distribute the archive through App Store Connect.
+
+Check that App Sandbox, outgoing connections and user-selected file access are enabled. Verify that the archive contains the privacy manifest and excludes Sparkle and its feed keys. This build uses the Mac App Store for updates. It omits direct Word document export, which relies on a local Word installation. Its model files, preferences and history live in the sandbox. Quit the other edition before testing the global shortcut.
+
+Use [Privacy.md](Privacy.md) and [Support.md](Support.md) as the public references. Keep review contact information in App Store Connect only.

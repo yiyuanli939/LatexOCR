@@ -4,11 +4,11 @@
 
 按 **⌃⌘M**（Control–Command–M），框选一个公式。识别完成后，按 **⌘V** 粘贴。识别和预览都在 Mac 上完成，下载模型后可以离线使用。
 
-**[下载 Mac 版 0.6.3（ZIP）](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.3/LatexOCR-0.6.3-macOS-arm64.zip)** · [SHA-256 校验值](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.3/LatexOCR-0.6.3-macOS-arm64.zip.sha256) · [版本说明](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.3)
+**[下载 Mac 版 0.6.4（ZIP）](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.4/LatexOCR-0.6.4-macOS-arm64.zip)** · [SHA-256 校验值](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.4/LatexOCR-0.6.4-macOS-arm64.zip.sha256) · [版本说明](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.4)
 
 适用于搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac。应用已用 Developer ID 签名并通过 Apple 公证。
 
-**如果你还在用 0.6.1 或更早版本**，请手动下载 0.6.3，退出 LatexOCR，再替换「应用程序」中的旧版。自动更新从 0.6.2 开始提供。
+**如果你还在用 0.6.1 或更早版本**，请手动下载 0.6.4，退出 LatexOCR，再替换「应用程序」中的旧版。自动更新从 0.6.2 开始提供。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/preview-zh-dark.png">
@@ -61,6 +61,12 @@
 ## 模型与内存
 
 在「模型」中选择主模型和重试模型。只安装了一个模型时，点「重试」会调整原图尺寸后重新识别。安装多个模型后，也可以从「重试」旁的菜单临时换一个模型，不影响默认设置。
+
+- **恢复默认模型**会检查排在最前面的两款 PaddleOCR-VL 1.8，重新下载缺失或损坏的文件（最多 2.9 GB）。两款都装好后，用 8-bit 识别、BF16 重试。其他模型保留。
+- **从本地导入**时，选择下表中一款模型的完整文件夹。权重、分词器和配置文件需与[指定版本](Sources/Engine/ModelStore.swift)一致，不能用符号链接。应用会复制文件，逐一通过 SHA-256 校验后再安装，原文件夹不变。
+- 点模型右侧的**废纸篓**，确认后将本机副本移到废纸篓。移除主模型时会切换到其他已安装的模型。即使全部移除，当前公式仍可编辑和复制。想重新安装，点「下载」即可。
+
+[使用帮助](Docs/Support.md#简体中文) · [隐私政策](Docs/Privacy.md#简体中文)
 
 | 模型 | 下载大小 | 命令行名称 |
 | --- | ---: | --- |

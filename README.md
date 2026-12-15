@@ -4,11 +4,11 @@ English · [简体中文](README.zh-CN.md)
 
 Press **⌃⌘M** (Control–Command–M), drag around an equation, then paste with **⌘V**. Recognition and preview run on your Mac. Once you download a model, you can work offline.
 
-**[Download 0.6.3 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.3/LatexOCR-0.6.3-macOS-arm64.zip)** · [SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.3/LatexOCR-0.6.3-macOS-arm64.zip.sha256) · [Release notes](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.3)
+**[Download 0.6.4 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.4/LatexOCR-0.6.4-macOS-arm64.zip)** · [SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.4/LatexOCR-0.6.4-macOS-arm64.zip.sha256) · [Release notes](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.4)
 
 Requires Apple silicon and macOS 15 or later. Signed with Developer ID and notarized by Apple.
 
-**Upgrading from 0.6.1 or earlier?** Download 0.6.3 manually, quit LatexOCR and replace the app in Applications. Automatic updates start with 0.6.2.
+**Upgrading from 0.6.1 or earlier?** Download 0.6.4 manually, quit LatexOCR and replace the app in Applications. Automatic updates start with 0.6.2.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/preview-dark.png">
@@ -59,6 +59,12 @@ With Smart Copy on, the choice applies to the current result. Use the down arrow
 ## Models and memory
 
 In **Models**, choose a primary model and a model for retries. With one model installed, **Retry** rescales the same crop. With several, the menu beside **Retry** lets you try another model without changing your defaults.
+
+- **Restore defaults…** checks PaddleOCR-VL 1.8 8-bit and BF16, downloads missing or damaged files (up to 2.9 GB), then sets 8-bit as primary and BF16 for retries. Other models stay installed.
+- **Import folder…** copies a complete, unpacked folder for one of the models below. Use regular files from the [pinned revision](Sources/Engine/ModelStore.swift), including the tokenizer and configuration. The app verifies SHA-256 before replacing its copy. It leaves your source folder alone.
+- The **Trash** button removes the local copy after confirmation. If you remove the primary model, LatexOCR switches to another installed model. With none installed, you can still edit and copy the current result. Choose **Download** to reinstall.
+
+[Help and support](Docs/Support.md) · [Privacy policy](Docs/Privacy.md)
 
 | Model | Download | CLI name |
 | --- | ---: | --- |
