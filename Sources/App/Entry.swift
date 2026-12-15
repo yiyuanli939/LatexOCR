@@ -6,8 +6,8 @@ enum Entry {
     static func main() {
         ModelResidency.configure()
         let arguments = Array(CommandLine.arguments.dropFirst())
-        if let command = arguments.first, command.hasPrefix("--"),
-           ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+        let isTestHost = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        if let command = arguments.first, command.hasPrefix("--"), !isTestHost {
             Task.detached {
                 do {
                     try await cli(command, paths: Array(arguments.dropFirst()))
@@ -19,6 +19,16 @@ enum Entry {
             }
             dispatchMain()
         }
+        #if DEBUG && !MAC_APP_STORE
+        // A second menu-bar process can cover the selection with its own
+        // permission prompt. Leave the running app and its edits untouched.
+        if !isTestHost,
+           NSRunningApplication.runningApplications(withBundleIdentifier: "org.latexocr.LatexOCR")
+            .contains(where: { !$0.isTerminated && $0.activationPolicy != .prohibited }) {
+            NSLog("LatexOCR is already running. Quit it before starting LatexOCR Debug.")
+            return
+        }
+        #endif
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate

@@ -95,7 +95,7 @@ struct PreferencesView: View {
         }
         Text(L("Only LaTeX is saved. Images stay in memory. Turning history off deletes saved formulas.", "只保留 LaTeX 源码，不保存截图。关闭历史记录会删除已保存的公式。"))
             .font(.caption).foregroundStyle(Ink.quiet).padding(.top, 10).fixedSize(horizontal: false, vertical: true)
-        #if !MAC_APP_STORE
+        #if !MAC_APP_STORE && !DEBUG
         UpdatePreferences(updates: model.updates).padding(.top, 15)
         #endif
         HStack(spacing: 20) {

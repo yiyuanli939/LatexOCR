@@ -4,15 +4,15 @@
 
 按 **⌃⌘M**（Control–Command–M），框选一个公式。识别完成后，按 **⌘V** 粘贴。识别和预览都在 Mac 上完成，下载模型后可以离线使用。
 
-**[下载 Mac 版 0.6.4（ZIP）](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.4/LatexOCR-0.6.4-macOS-arm64.zip)** · [SHA-256 校验值](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.4/LatexOCR-0.6.4-macOS-arm64.zip.sha256) · [版本说明](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.4)
+**[下载 Mac 版 0.6.5（ZIP）](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.5/LatexOCR-0.6.5-macOS-arm64.zip)** · [SHA-256 校验值](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.5/LatexOCR-0.6.5-macOS-arm64.zip.sha256) · [版本说明](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.5)
 
 适用于搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac。应用已用 Developer ID 签名并通过 Apple 公证。
 
-**如果你还在用 0.6.1 或更早版本**，请手动下载 0.6.4，退出 LatexOCR，再替换「应用程序」中的旧版。自动更新从 0.6.2 开始提供。
+**如果你还在用 0.6.1 或更早版本**，请手动下载 0.6.5，退出 LatexOCR，再替换「应用程序」中的旧版。自动更新从 0.6.2 开始提供。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/preview-zh-dark.png">
-  <img src="Docs/preview-zh.png" alt="LatexOCR 的积分公式预览和可编辑的 LaTeX 源码" width="592">
+  <img src="Docs/preview-zh.png" alt="LatexOCR 的积分公式预览和带美元符号的行内 LaTeX" width="592">
 </picture>
 
 ## 安装与截图
@@ -54,7 +54,11 @@
 
 在「设置 → 智能复制 → 按应用设置…」中，可以修改规则、添加应用，或关闭首次切换时的自动调整。规则按应用标识符匹配，同一浏览器的所有标签页共用一条规则，网页版 Notion 也一样。
 
-识别后，直接在「复制」旁选择 **LaTeX、行内、行间、MathML 或 PNG**。切换格式会保留编辑过的源码，无需重新识别。开启自动复制后，如果剪贴板里还是这次的结果，切换格式会同步更新剪贴板。其他情况下，点「复制」或按 **⌘Return** 即可。
+识别后，在「复制」旁选择 **LaTeX、行内、行间、纯文本、MathML 或 PNG**。下方文本框显示实际复制的内容。「行内」给源码加上 `$…$`，「行间」在源码上下各加一行 `$$`。「纯文本」把公式转成 `E = mc²` 这样的文字，多行正文保留换行。选择 PNG 可查看透明背景和图片尺寸。
+
+点「编辑源码」修改 LaTeX，再点「查看输出」核对结果。切换格式会保留编辑内容，无需重新识别。遇到无法转成纯文本的符号或排版，可以改用 LaTeX。开启自动复制后，只有剪贴板里仍是这条结果时，切换格式才会同步更新剪贴板。也可以点「复制」或按 **⌘Return**。
+
+同一段中文在[行间模式](Docs/output-display-zh.png)下保留 `aligned` 环境和两行 `$$`。切到[纯文本](Docs/output-text-zh.png)，只复制正文和换行。
 
 开启智能复制时，手动选择只对这条公式生效。点 PNG 旁的下拉箭头，可以为当前应用记住格式，也可以恢复智能复制。关闭智能复制时，所选格式会成为默认值。若「应用程序」中已安装 Microsoft Word，选择「导出 Word 公式…」即可利用 Word 自带的转换器生成含可编辑公式的 DOCX 文件。
 
@@ -92,6 +96,8 @@ Apple 芯片的 CPU 和 GPU 共用内存。「模型」页的 MLX 用量和应�
 使用带有 Swift 6.2 或更高版本的 Xcode。若 `xcrun metal --version` 运行失败，请执行 `xcodebuild -downloadComponent MetalToolchain` 安装 Metal 工具链。
 
 在仓库根目录运行 `make run`，或用 Xcode 打开 `LatexOCR.xcodeproj`，选择 LatexOCR 方案并运行。首次构建会下载 Swift 依赖包。本地构建使用临时签名（ad hoc）。
+
+**LatexOCR Debug** 使用独立的偏好设置和录屏权限，不检查正式版更新。如果正式版已在运行，调试版会直接退出，避免抢占截图快捷键。测试调试版界面前，请先保存当前公式并退出正式版。单元测试和命令行工具可以照常运行。
 
 [签名、公证和打包步骤（英文）](Docs/Distribution.md)
 

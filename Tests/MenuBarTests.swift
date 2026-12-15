@@ -4,6 +4,13 @@ import XCTest
 
 @MainActor
 final class MenuBarTests: XCTestCase {
+    #if DEBUG
+    func testDebugHostHasSeparateIdentityFromInstalledApp() {
+        XCTAssertEqual(Bundle.main.bundleIdentifier, "org.latexocr.LatexOCR.debug")
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, "LatexOCR Debug")
+    }
+    #endif
+
     func testMinimizingRetainsCurrentEditAndPreview() async throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

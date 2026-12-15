@@ -126,17 +126,90 @@ final class SmartCopyTests: XCTestCase {
             XCTAssertEqual(workspace.temporaryFormat, .latex)
             workspace.chooseFormat(.inline)
             XCTAssertEqual(board.string(forType: .string), "$\(source)$")
+            XCTAssertEqual(workspace.outputText, board.string(forType: .string))
             workspace.chooseFormat(.display)
             XCTAssertEqual(board.string(forType: .string), "$$\n\(source)\n$$")
+            XCTAssertEqual(workspace.outputText, board.string(forType: .string))
+            workspace.chooseFormat(.plainText)
+            XCTAssertEqual(workspace.format, .plainText)
+            XCTAssertEqual(workspace.outputText, board.string(forType: .string))
+            XCTAssertEqual(workspace.outputText, preview.plainText)
+            XCTAssertFalse(preview.plainText.contains("\\"))
             workspace.chooseFormat(.mathML)
             XCTAssertEqual(board.string(forType: .string), preview.mathML)
+            XCTAssertEqual(workspace.outputText, board.string(forType: .string))
             workspace.chooseFormat(.png)
+            XCTAssertNil(workspace.outputText)
+            XCTAssertTrue(workspace.previewInk === preview.ink)
             XCTAssertNotNil(board.data(forType: .png))
             workspace.useAutomaticFormat()
             XCTAssertEqual(board.string(forType: .string), source)
             XCTAssertEqual(workspace.latex, source)
             XCTAssertTrue(workspace.preview?.ink === preview.ink)
             XCTAssertNil(workspace.job)
+        }
+    }
+
+    func testPlainTextUsesLatestEditAndPreservesTheSource() async throws {
+        try await exercise { workspace, board, defaults in
+            workspace.autoCopy = false
+            workspace.setRule(.plainText, for: reader)
+            workspace.applicationActivated(reader)
+            workspace.restore(#"E=mc^2"#)
+            XCTAssertEqual(SmartCopy(defaults: defaults).format(for: reader), .plainText)
+            for _ in 0..<120 where !workspace.copyReady { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(workspace.outputText, "E = mc²")
+            workspace.copy()
+            XCTAssertEqual(board.string(forType: .string), "E = mc²")
+            XCTAssertNil(board.data(forType: .png))
+            let stamp = board.changeCount
+            workspace.edit(#"\alpha_1+\beta^2"#)
+            XCTAssertNil(workspace.outputText)
+            XCTAssertNil(workspace.previewInk)
+            XCTAssertFalse(workspace.copyReady)
+            workspace.copy()
+            XCTAssertEqual(board.changeCount, stamp)
+            for _ in 0..<120 where !workspace.copyReady { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(workspace.outputText, "α₁ + β²")
+            XCTAssertEqual(board.changeCount, stamp)
+            workspace.copy()
+            XCTAssertEqual(board.string(forType: .string), workspace.outputText)
+            workspace.chooseFormat(.latex)
+            XCTAssertEqual(workspace.outputText, #"\alpha_1+\beta^2"#)
+            workspace.useAutomaticFormat()
+            XCTAssertEqual(workspace.outputText, "α₁ + β²")
+            workspace.edit(#"\cancel{x}"#)
+            for _ in 0..<120 where workspace.preview == nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertFalse(workspace.copyReady)
+            XCTAssertNil(workspace.outputText)
+            XCTAssertTrue(workspace.canExport)
+            workspace.chooseFormat(.latex)
+            XCTAssertEqual(workspace.outputText, #"\cancel{x}"#)
+        }
+    }
+
+    func testInlinePreviewIsCompactAndDoesNotReplaceExportImage() async throws {
+        try await exercise { workspace, board, _ in
+            workspace.restore(#"\sum_{i=1}^{n}\frac{1}{i}"#)
+            for _ in 0..<120 where workspace.preview == nil { try await Task.sleep(for: .milliseconds(50)) }
+            let display = try XCTUnwrap(workspace.previewInk)
+            workspace.chooseFormat(.inline)
+            await workspace.prepareInlinePreview()
+            let inline = try XCTUnwrap(workspace.previewInk)
+            XCTAssertLessThan(inline.height, display.height)
+            XCTAssertEqual(workspace.outputText, #"$\sum_{i=1}^{n}\frac{1}{i}$"#)
+            workspace.chooseFormat(.display)
+            XCTAssertTrue(workspace.previewInk === display)
+            workspace.chooseFormat(.inline)
+            XCTAssertTrue(workspace.previewInk === inline)
+            workspace.chooseFormat(.png)
+            XCTAssertTrue(workspace.previewInk === display)
+            workspace.copy()
+            board.clearContents()
+            board.setString("other app", forType: .string)
+            workspace.chooseFormat(.plainText)
+            XCTAssertEqual(workspace.format, .plainText)
+            XCTAssertEqual(board.string(forType: .string), "other app")
         }
     }
 

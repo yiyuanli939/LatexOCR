@@ -8,6 +8,7 @@ struct WorkspaceView: View {
     @State private var firstDownload = ModelStore.Model.preferred
     @State private var dropping = false
     @State private var enlarged = false
+    @State private var editingSource = false
     @Namespace private var underline
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -40,7 +41,16 @@ struct WorkspaceView: View {
             else if model.page != .formula { model.page = .formula }
             else { model.minimizeToMenuBar() }
         }
-        .onChange(of: model.job) { _, job in if job != nil { enlarged = false } }
+        .onChange(of: model.job) { _, job in
+            if job != nil { enlarged = false; editingSource = false }
+        }
+        .onChange(of: model.format) { _, _ in
+            editingSource = false
+            enlarged = false
+            if model.preview != nil { model.showOriginal = false }
+        }
+        .onChange(of: model.atStart) { _, _ in editingSource = false }
+        .onChange(of: model.page) { _, _ in editingSource = false }
         .onChange(of: model.preview == nil) { _, empty in if empty { enlarged = false } }
         .onChange(of: model.showOriginal) { _, original in
             if !original && model.preview == nil { enlarged = false }
@@ -265,7 +275,12 @@ struct WorkspaceView: View {
                         if model.job == .reading {
                             busy(L("Recognizing equation", "正在识别公式"))
                         } else {
-                            editor.frame(height: max(88, area.size.height * 0.48))
+                            // Leave room for both delimiter lines and a wrapped
+                            // expression, including in the smallest panel.
+                            let height = area.size.height * 0.48
+                            let display = model.format == .display && !editingSource
+                            editor.frame(height: display ? min(max(140, height + 20), max(88, area.size.height - 64))
+                                                         : max(88, height))
                         }
                     }
                 }
@@ -274,15 +289,18 @@ struct WorkspaceView: View {
             Hairline()
             actions
         }
+        .task(id: model.inlineRequest) { await model.prepareInlinePreview() }
     }
 
     private var formula: some View {
         ZStack {
-            if !model.showOriginal, let image = model.preview?.ink {
+            if !model.showOriginal, let image = model.previewInk {
                 GeometryReader { area in
                     let scale = enlarged ? 1.4 : min(1.2, max(0.69, area.size.height / 180))
-                    Image(decorative: image, scale: 2).renderingMode(.template)
+                    let png = model.format == .png
+                    Image(decorative: image, scale: 2).renderingMode(png ? .original : .template)
                         .resizable().interpolation(.high).scaledToFit()
+                        .background { if png { transparencyGrid } }
                         .frame(maxWidth: max(92, CGFloat(image.width) * scale),
                                maxHeight: max(50, CGFloat(image.height) * scale))
                         .frame(width: area.size.width, height: area.size.height)
@@ -301,14 +319,39 @@ struct WorkspaceView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var transparencyGrid: some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
+            let side: CGFloat = 8
+            var squares = Path()
+            for row in 0..<Int(ceil(size.height / side)) {
+                for col in stride(from: row % 2, to: Int(ceil(size.width / side)), by: 2) {
+                    squares.addRect(CGRect(x: CGFloat(col) * side, y: CGFloat(row) * side, width: side, height: side))
+                }
+            }
+            context.fill(squares, with: .color(.black.opacity(0.07)))
+        }.clipShape(RoundedRectangle(cornerRadius: 4)).accessibilityHidden(true)
+    }
+
+    private var hasTextOutput: Bool { model.format != .latex && model.format != .png }
+
     private var editor: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 4) {
-                TeXMark(size: 17)
-                if let target = outputHint {
-                    Image(systemName: "arrow.right").font(.system(size: 10)).padding(.horizontal, 3)
-                    Text(target).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                        .foregroundStyle(Ink.jade).help(target)
+                if hasTextOutput && !editingSource {
+                    Text(model.format.title).font(.system(size: 12, weight: .semibold))
+                } else {
+                    TeXMark(size: 17)
+                }
+                if let hint = outputHint {
+                    Text("· " + hint).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                        .foregroundStyle(Ink.jade).help(hint)
+                }
+                if hasTextOutput {
+                    Button(editingSource ? L("Show output", "查看输出") : L("Edit LaTeX", "编辑源码"),
+                           systemImage: editingSource ? "arrow.uturn.backward" : "pencil") {
+                        editingSource.toggle()
+                    }.fixedSize()
                 }
                 Spacer(minLength: 0)
                 if model.job == .retrying {
@@ -337,25 +380,39 @@ struct WorkspaceView: View {
                     }
                 }
             }.frame(height: 30)
-            SourceEditor(text: Binding(get: { model.latex }, set: model.edit))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Group {
+                if hasTextOutput && !editingSource {
+                    if let output = model.outputText {
+                        SourceEditor(text: .constant(output), output: model.format)
+                            .id(model.format)
+                    } else {
+                        Text(unavailableOutput).font(.system(size: 13)).foregroundStyle(Ink.quiet)
+                    }
+                } else {
+                    SourceEditor(text: Binding(get: { model.latex }, set: model.edit))
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 12)
     }
 
+    private var unavailableOutput: String {
+        if model.latex.isEmpty { return L("Edit the LaTeX to enter a formula.", "点「编辑源码」输入公式。") }
+        if model.preview == nil && model.warning == nil { return L("Typesetting…", "正在排版…") }
+        return L("This expression can’t be copied as \(model.format.title). Try LaTeX.",
+                 "这条公式无法转为\(model.format.title)，可以复制 LaTeX。")
+    }
+
     private var outputHint: String? {
-        let format: String? = switch model.format {
-        case .latex: nil
-        case .inline: "$…$"
-        case .display: "$$…$$"
-        case .mathML: "MathML"
-        case .png: "PNG"
+        if model.format == .png, let image = model.preview?.ink {
+            return "PNG · \(image.width) × \(image.height) px"
         }
+        if editingSource && hasTextOutput { return model.format.shortTitle }
         if model.smartCopy.enabled, model.temporaryFormat == nil, let app = model.copyApp,
            model.smartCopy.rule(for: app) != nil {
-            return [format, app.name].compactMap { $0 }.joined(separator: " · ")
+            return app.name
         }
-        return format
+        return nil
     }
 
     private var formatOptions: some View {
@@ -386,14 +443,19 @@ struct WorkspaceView: View {
         .help(L("More copy options", "更多复制选项"))
     }
 
-    private var formatBar: some View {
+    private func formatBar(compact: Bool) -> some View {
         HStack(spacing: 1) {
             ForEach(FormulaFormat.allCases) { option in
                 let selected = model.format == option
-                Button { model.chooseFormat(option) } label: {
+                Button {
+                    editingSource = false
+                    enlarged = false
+                    model.showOriginal = false
+                    model.chooseFormat(option)
+                } label: {
                     Text(option.shortTitle)
                         .font(.system(size: 12, weight: .medium))
-                        .fixedSize().padding(.horizontal, 8).frame(height: 28)
+                        .fixedSize().padding(.horizontal, compact ? 5 : 7).frame(height: 28)
                         .foregroundStyle(selected ? Ink.jade : Ink.quiet)
                         .background {
                             if selected {
@@ -420,17 +482,18 @@ struct WorkspaceView: View {
 
     private var actions: some View {
         GeometryReader { area in
-            let compact = area.size.width < 584
+            let compact = area.size.width < 564
+            let showCopyKey = area.size.width >= 624
             HStack(spacing: 8) {
-                capture(large: false, compact: compact, showKey: area.size.width >= 700)
+                capture(large: false, compact: compact, showKey: area.size.width >= 720)
                 Spacer(minLength: 0)
-                formatBar
+                formatBar(compact: compact)
                 Button { model.copy() } label: {
                     HStack(spacing: 7) {
                         Image(systemName: model.copied ? "checkmark" : "doc.on.doc")
                         Text(model.copied ? L("Copied", "已复制") : L("Copy", "复制"))
-                        if !compact && !model.copied { KeyHint(text: "⌘↩") }
-                    }.fixedSize().frame(minWidth: compact ? 64 : 96)
+                        if showCopyKey && !model.copied { KeyHint(text: "⌘↩") }
+                    }.fixedSize().frame(minWidth: showCopyKey ? 96 : 64)
                 }.buttonStyle(InkButton(kind: model.copied ? .success : .main))
                     .keyboardShortcut(.return, modifiers: .command)
                     .help(L("Copy as \(model.format.title)  ⌘↩", "复制为\(model.format.title)  ⌘↩"))

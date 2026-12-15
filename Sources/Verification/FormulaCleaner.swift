@@ -1,7 +1,7 @@
 import Foundation
 
 enum FormulaFormat: String, CaseIterable, Identifiable {
-    case latex, inline, display, mathML, png
+    case latex, inline, display, plainText, mathML, png
 
     var id: String { rawValue }
 
@@ -9,6 +9,7 @@ enum FormulaFormat: String, CaseIterable, Identifiable {
         switch self {
         case .inline: L("Inline", "行内")
         case .display: L("Display", "行间")
+        case .plainText: L("Text", "纯文本")
         case .png: "PNG"
         case .latex, .mathML: title
         }
@@ -19,14 +20,19 @@ enum FormulaFormat: String, CaseIterable, Identifiable {
         case .latex: "LaTeX"
         case .inline: L("Inline ($)", "行内公式 ($)")
         case .display: L("Display ($$)", "行间公式 ($$)")
+        case .plainText: L("Plain Text", "纯文本")
         case .mathML: "MathML"
         case .png: L("Transparent PNG", "透明背景 PNG")
         }
     }
 
-    func format(_ latex: String) -> String? {
+    /// The output pane and the pasteboard share one representation. Only
+    /// the raw LaTeX is editable and stored in history.
+    func format(_ latex: String, preview: FormulaPreview? = nil) -> String? {
         switch self {
-        case .mathML, .png: nil
+        case .plainText: preview?.plainText.isEmpty == false ? preview?.plainText : nil
+        case .mathML: preview?.mathML.isEmpty == false ? preview?.mathML : nil
+        case .png: nil
         case .latex: latex
         case .inline: "$\(latex)$"
         case .display: "$$\n\(latex)\n$$"

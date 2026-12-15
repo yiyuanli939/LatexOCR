@@ -125,6 +125,35 @@ final class VerificationTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testPlainTextFromRenderedMath() async throws {
+        let renderer = FormulaRenderer()
+        for (source, expected) in [
+            (#"E=mc^2"#, "E = mc²"),
+            (#"\alpha_1+\beta^2\leq\sqrt{x+1}"#, "α₁ + β² ≤ √(x + 1)"),
+            (#"\frac{x+1}{y-2}=\frac{1}{\frac{2}{3}}"#, "(x + 1)/(y − 2) = 1/(2/3)"),
+            (#"\frac12x+\left(\frac{a}{b}\right)^2"#, "(1/2)x + (a/b)²"),
+            (#"\int_0^1 x^2\,dx=\frac13"#, "∫₀¹ x² dx = 1/3"),
+            (#"\frac{d^2 y}{dx^2}=\sin x"#, "d²y/dx² = sin x"),
+            (#"\sum_{i=1}^n x_i"#, "∑ᵢ₌₁ⁿ xᵢ"),
+            (#"e^{-x^2}+\sqrt[3]{x+1}"#, "e^(−x²) + ∛(x + 1)"),
+            (#"\begin{bmatrix}a&b\\c&d\end{bmatrix}"#, "[a, b; c, d]"),
+            (#"\begin{aligned}a&=b+c\\&=d\end{aligned}"#, "a = b + c\n= d"),
+            (#"\text{价格 \$12 at 50\%}"#, "价格 $12 at 50%")
+        ] {
+            let preview = try await renderer.render(source)
+            XCTAssertEqual(preview.plainText, expected, source)
+        }
+    }
+
+    @MainActor
+    func testUnsupportedPlainTextDoesNotDamageOtherFormats() async throws {
+        let preview = try await FormulaRenderer().render(#"x+\cancel{y}"#)
+        XCTAssertEqual(preview.plainText, "")
+        XCTAssertTrue(preview.mathML.contains("menclose"))
+        XCTAssertGreaterThan(preview.ink.width, 0)
+    }
+
     func testVisualComparisonHandlesPaddingPolarityAndScale() throws {
         let source = try drawing()
         let rendering = try drawing(scale: 2, padding: 19, dark: true)

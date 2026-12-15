@@ -326,7 +326,16 @@ final class PanelTests: XCTestCase {
                 try await shot("result-large", size: CGSize(width: 850, height: 600))
                 XCTAssertEqual(workspace.latex, source)
                 XCTAssertEqual(workspace.format, .display)
+                workspace.chooseFormat(.plainText)
+                XCTAssertEqual(workspace.format, .plainText)
+                try await shot("result-text", size: WorkspaceView.minimumSize)
+                workspace.chooseFormat(.mathML)
+                try await shot("result-mathml", .darkAqua)
+                workspace.chooseFormat(.png)
+                try await shot("result-png", .darkAqua)
                 workspace.language = .chinese
+                workspace.chooseFormat(.plainText)
+                try await shot("result-text-cn")
                 workspace.chooseFormat(.inline)
                 try await shot("result-cn-small", .darkAqua, size: WorkspaceView.minimumSize)
                 try await shot("result-cn")
@@ -344,6 +353,36 @@ final class PanelTests: XCTestCase {
                 try await shot("active")
                 workspace.releaseMemory()
                 XCTAssertNil(workspace.retainedReader)
+            }
+
+            // Check the text view itself. A format badge alone isn't enough.
+            @MainActor func visibleEditor(_ root: NSView) -> NSTextView? {
+                if let text = root as? NSTextView, !text.isHiddenOrHasHiddenAncestor { return text }
+                for child in root.subviews {
+                    if let found = visibleEditor(child) { return found }
+                }
+                return nil
+            }
+            let source = #"\begin{aligned}&一场雨过后,教学楼前的石板路还湿着。 \\&小周收起手中的伞,推开了图书馆的大门。\end{aligned}"#
+            workspace.language = .chinese
+            workspace.restore(source)
+            for _ in 0..<100 where workspace.preview == nil { try await Task.sleep(for: .milliseconds(50)) }
+            for (option, name, expected) in [
+                (FormulaFormat.display, "display-prose", "$$\n\(source)\n$$"),
+                (.inline, "inline-prose", "$\(source)$"),
+                (.plainText, "text-prose", "一场雨过后,教学楼前的石板路还湿着。\n小周收起手中的伞,推开了图书馆的大门。"),
+                (.latex, "latex-prose", source)
+            ] {
+                workspace.chooseFormat(option)
+                try await shot(name, size: WorkspaceView.minimumSize)
+                let editor = try XCTUnwrap(visibleEditor(view))
+                XCTAssertEqual(editor.string, expected)
+                XCTAssertEqual(editor.isEditable, option == .latex)
+                XCTAssertEqual(workspace.latex, source)
+                if option == .display, let manager = editor.layoutManager, let container = editor.textContainer {
+                    manager.ensureLayout(for: container)
+                    XCTAssertLessThanOrEqual(manager.usedRect(for: container).height, editor.visibleRect.height + 1)
+                }
             }
         }
     }

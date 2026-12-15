@@ -102,11 +102,8 @@ extension FormulaFormat {
             guard let ink = preview?.ink, ink.alphaInfo == .premultipliedLast,
                   let data = NSBitmapImageRep(cgImage: ink).representation(using: .png, properties: [:]),
                   item.setData(data, forType: .png) else { return nil }
-        case .mathML:
-            // Plain MathML is accepted directly by Word's equation importer.
-            guard let xml = preview?.mathML, !xml.isEmpty, item.setString(xml, forType: .string) else { return nil }
-        case .latex, .inline, .display:
-            guard let output = format(latex), !output.isEmpty, item.setString(output, forType: .string)
+        case .latex, .inline, .display, .plainText, .mathML:
+            guard let output = format(latex, preview: preview), !output.isEmpty, item.setString(output, forType: .string)
             else { return nil }
         }
         return item

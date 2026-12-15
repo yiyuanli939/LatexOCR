@@ -89,7 +89,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var reading: Model = .preferred
     @Published private(set) var editing = false
     @Published private(set) var source: CGImage?
-    @Published private(set) var preview: FormulaPreview?
+    var preview: FormulaPreview? { current?.preview }
+    @Published private var inlineInk: CGImage?
     @Published private(set) var latex = ""
     @Published private(set) var warning: String?
     @Published private var errorMessage: (() -> String)?
@@ -108,6 +109,23 @@ final class Workspace: ObservableObject {
     private var activeApp: CopyApp?
     private var switchDeadline: ContinuousClock.Instant?
     var format: FormulaFormat { temporaryFormat ?? smartCopy.format(for: copyApp) }
+    var outputText: String? { format.format(latex, preview: preview) }
+    var previewInk: CGImage? { format == .inline ? inlineInk ?? preview?.ink : preview?.ink }
+
+    // Inline limits and fractions have different metrics. Typeset only when
+    // visible, sharing the renderer after the canonical preview has finished.
+    var inlineRequest: String? {
+        guard format == .inline, job == nil, !showOriginal, preview != nil, inlineInk == nil else { return nil }
+        return latex
+    }
+
+    func prepareInlinePreview() async {
+        guard let request = inlineRequest, let base = preview?.ink else { return }
+        let view = renderer ?? FormulaRenderer()
+        guard let image = try? await view.render(request, displayMode: false).ink,
+              !Task.isCancelled, preview?.ink === base, inlineRequest == request else { return }
+        inlineInk = image
+    }
     @Published var autoCopy: Bool {
         didSet {
             if !autoCopy { switchDeadline = nil }
@@ -128,13 +146,16 @@ final class Workspace: ObservableObject {
     }
     private var checking = false
     private var copiedStamp: Int?
-    private var current: Candidate?
+    @Published private var current: Candidate? {
+        didSet { if inlineInk != nil { inlineInk = nil } }
+    }
     var readerName: String { current?.reader?.title ?? (editing ? L("Edited", "已编辑") : reading.title) }
     var copyReady: Bool { canCopy(format) }
     func canCopy(_ choice: FormulaFormat) -> Bool {
         guard !latex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         switch choice {
         case .latex, .inline, .display: return true
+        case .plainText: return preview?.plainText.isEmpty == false
         case .mathML: return canExport
         case .png: return current?.preview != nil
         }
@@ -521,7 +542,6 @@ final class Workspace: ObservableObject {
             editing = false
             source = image
             latex = ""
-            preview = nil
             current = nil
             alternate = nil
             warning = nil
@@ -561,7 +581,7 @@ final class Workspace: ObservableObject {
                 elapsed = CFAbsoluteTimeGetCurrent() - start
                 job = nil
                 if warning == nil {
-                    if autoCopy && !retry && clipboard.changeCount == clipboardStamp {
+                    if autoCopy && copyReady && !retry && clipboard.changeCount == clipboardStamp {
                         writeClipboard(format, expected: clipboardStamp)
                         if copied && smartCopy.enabled && smartCopy.followSwitch && temporaryFormat == nil {
                             switchDeadline = .now.advanced(by: .seconds(30))
@@ -612,7 +632,6 @@ final class Workspace: ObservableObject {
     private func apply(_ candidate: Candidate) {
         current = candidate
         latex = candidate.latex
-        preview = candidate.preview
         warning = candidate.warning
         copied = false
         showOriginal = candidate.reader != nil && FormulaCleaner.looksLikeProse(candidate.latex)
@@ -640,14 +659,12 @@ final class Workspace: ObservableObject {
         latex = text
         alternate = nil
         current = nil
-        if text.isEmpty { preview = nil }
         elapsed = nil
         showOriginal = false
         warning = nil
         copied = false
         guard !text.isEmpty else { return }
         guard text.utf16.count <= FormulaHistory.maxLength else {
-            preview = nil
             warning = tooLongMessage
             return
         }
@@ -693,6 +710,7 @@ final class Workspace: ObservableObject {
         let previous = format
         copyApp = app
         if previous != format {
+            guard copyReady else { copied = false; return }
             writeClipboard(format, expected: stamp)
         }
     }
@@ -812,7 +830,6 @@ final class Workspace: ObservableObject {
         page = .formula
         elapsed = nil
         source = nil
-        preview = nil
         showOriginal = false
         beginCopyContext()
         edit(text)

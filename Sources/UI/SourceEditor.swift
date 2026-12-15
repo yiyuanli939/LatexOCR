@@ -5,6 +5,7 @@ import AppKit
 /// source stay plain text, including when a selection spans several commands.
 struct SourceEditor: NSViewRepresentable {
     @Binding var text: String
+    var output: FormulaFormat? = nil
     @Environment(\.colorScheme) private var scheme
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
@@ -18,7 +19,9 @@ struct SourceEditor: NSViewRepresentable {
         let editor = NSTextView(frame: .zero)
         editor.isRichText = false
         editor.importsGraphics = false
-        editor.allowsUndo = true
+        editor.isEditable = output == nil
+        editor.isSelectable = true
+        editor.allowsUndo = output == nil
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
@@ -33,21 +36,21 @@ struct SourceEditor: NSViewRepresentable {
         editor.textContainer?.widthTracksTextView = true
         editor.textContainer?.lineFragmentPadding = 0
         editor.drawsBackground = false
-        editor.font = .monospacedSystemFont(ofSize: 13.5, weight: .regular)
+        editor.font = output == .plainText ? .systemFont(ofSize: 17) : .monospacedSystemFont(ofSize: 13.5, weight: .regular)
         editor.textColor = Ink.type
         editor.insertionPointColor = Ink.tint
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3
         style.lineBreakMode = .byCharWrapping
         editor.defaultParagraphStyle = style
-        editor.delegate = context.coordinator
+        if output == nil { editor.delegate = context.coordinator }
         scroll.documentView = editor
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let editor = scroll.documentView as? NSTextView else { return }
-        editor.setAccessibilityLabel(L("LaTeX source", "LaTeX 源码"))
+        editor.setAccessibilityLabel(output?.title ?? L("LaTeX source", "LaTeX 源码"))
         context.coordinator.text = $text
         if editor.string != text, !editor.hasMarkedText() {
             editor.string = text
@@ -55,7 +58,9 @@ struct SourceEditor: NSViewRepresentable {
             editor.scrollToBeginningOfDocument(nil)
             editor.undoManager?.removeAllActions(withTarget: editor)
         }
-        context.coordinator.highlight(editor, scheme: scheme)
+        if output != .mathML && output != .plainText {
+            context.coordinator.highlight(editor, scheme: scheme, output: output)
+        }
     }
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
@@ -70,7 +75,7 @@ struct SourceEditor: NSViewRepresentable {
             highlight(editor, scheme: lastScheme ?? .light)
         }
 
-        func highlight(_ editor: NSTextView, scheme: ColorScheme) {
+        func highlight(_ editor: NSTextView, scheme: ColorScheme, output: FormulaFormat? = nil) {
             guard let layout = editor.layoutManager, !editor.hasMarkedText(),
                   lastText != editor.string || lastScheme != scheme else { return }
             lastScheme = scheme
@@ -78,6 +83,13 @@ struct SourceEditor: NSViewRepresentable {
             lastText = source
             let range = NSRange(source.startIndex..., in: source)
             layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
+            if output == .inline || output == .display {
+                let count = output == .display ? 2 : 1
+                for start in [0, range.length - count] where range.length >= 2 * count {
+                    layout.addTemporaryAttribute(.foregroundColor, value: Ink.tint,
+                                                 forCharacterRange: NSRange(location: start, length: count))
+                }
+            }
             guard range.length < 32_000 else { return }
             let commands = Ink.tint
             let number = Ink.dynamic(0xA33D2D, 0xFFA483)

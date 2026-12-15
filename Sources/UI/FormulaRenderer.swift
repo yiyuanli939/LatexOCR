@@ -2,10 +2,12 @@ import WebKit
 
 struct FormulaPreview {
     let mathML: String
+    let plainText: String
     let ink: CGImage
 
-    init(image: CGImage, mathML: String) {
+    init(image: CGImage, mathML: String, plainText: String) {
         self.mathML = mathML
+        self.plainText = plainText
         ink = Self.isolateInk(image) ?? image
     }
 
@@ -71,7 +73,7 @@ final class FormulaRenderer: NSObject, WKNavigationDelegate {
         }
     }
 
-    func render(_ latex: String) async throws -> FormulaPreview {
+    func render(_ latex: String, displayMode: Bool = true) async throws -> FormulaPreview {
         try Task.checkCancellation()
         generation &+= 1
         let request = generation
@@ -88,7 +90,7 @@ final class FormulaRenderer: NSObject, WKNavigationDelegate {
             element.style.transform = 'none';
             try {
                 katex.render(expression, element, {
-                    trust: false, throwOnError: true, displayMode: true,
+                    trust: false, throwOnError: true, displayMode,
                     maxSize: 15, maxExpand: 800, output: 'htmlAndMathml'
                 });
             } catch (_) { return { invalid: true }; }
@@ -100,12 +102,19 @@ final class FormulaRenderer: NSObject, WKNavigationDelegate {
             const scale = Math.min(1, 1278 / element.scrollWidth, 510 / element.scrollHeight);
             element.style.transform = 'scale(' + scale + ')';
             const math = element.querySelector('math');
+            // A notation that has no plain-text representation must not
+            // prevent normal typesetting or trigger a second OCR pass.
+            let plainText = '';
+            if (math && displayMode) {
+                try { plainText = window.formulaPlainText(math); } catch (_) {}
+            }
             return {
                 width: Math.ceil(element.scrollWidth * scale),
                 height: Math.ceil(element.scrollHeight * scale),
-                mathML: math ? math.outerHTML : ''
+                mathML: math ? math.outerHTML : '',
+                plainText
             };
-            """, arguments: ["expression": latex], in: nil, contentWorld: .page)
+            """, arguments: ["expression": latex, "displayMode": displayMode], in: nil, contentWorld: .page)
         try Task.checkCancellation()
         guard generation == request else { throw CancellationError() }
         guard let values = result as? [String: Any] else { needsReload = true; throw PreviewError.unavailable }
@@ -120,6 +129,6 @@ final class FormulaRenderer: NSObject, WKNavigationDelegate {
         guard generation == request else { throw CancellationError() }
         guard let image = snapshot.cgImage(forProposedRect: nil, context: nil, hints: nil)
         else { throw PreviewError.unavailable }
-        return FormulaPreview(image: image, mathML: mathML)
+        return FormulaPreview(image: image, mathML: mathML, plainText: values["plainText"] as? String ?? "")
     }
 }

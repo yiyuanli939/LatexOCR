@@ -4,11 +4,11 @@ English · [简体中文](README.zh-CN.md)
 
 Press **⌃⌘M** (Control–Command–M), drag around an equation, then paste with **⌘V**. Recognition and preview run on your Mac. Once you download a model, you can work offline.
 
-**[Download 0.6.4 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.4/LatexOCR-0.6.4-macOS-arm64.zip)** · [SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.4/LatexOCR-0.6.4-macOS-arm64.zip.sha256) · [Release notes](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.4)
+**[Download 0.6.5 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.5/LatexOCR-0.6.5-macOS-arm64.zip)** · [SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.5/LatexOCR-0.6.5-macOS-arm64.zip.sha256) · [Release notes](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.5)
 
 Requires Apple silicon and macOS 15 or later. Signed with Developer ID and notarized by Apple.
 
-**Upgrading from 0.6.1 or earlier?** Download 0.6.4 manually, quit LatexOCR and replace the app in Applications. Automatic updates start with 0.6.2.
+**Upgrading from 0.6.1 or earlier?** Download 0.6.5 manually, quit LatexOCR and replace the app in Applications. Automatic updates start with 0.6.2.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/preview-dark.png">
@@ -52,7 +52,9 @@ Smart Copy is on by default. If you capture from a PDF, switch to your editor du
 
 Use **Settings → Smart Copy → App formats…** to change a rule, add an app or turn off adaptation on the first switch. Rules use app identifiers. All tabs in a browser share one rule, including Notion on the web.
 
-After recognition, select **LaTeX**, **Inline**, **Display**, **MathML** or **PNG** beside **Copy**. You can change formats without running recognition again. The editor keeps your LaTeX and any edits. If auto-copy is on and the clipboard still holds this result, changing formats updates it immediately. Otherwise, click **Copy** or press **⌘Return**.
+After recognition, select **LaTeX**, **Inline**, **Display**, **Text**, **MathML** or **PNG** beside **Copy**. The output pane shows what you’ll paste. **Inline** wraps the source in `$…$`. **Display** puts `$$` on separate lines above and below it. **Text** converts math to readable Unicode, such as `E = mc²`, and preserves line breaks in aligned text. **PNG** previews the transparent image and shows its pixel dimensions.
+
+Use **Edit LaTeX** to change the source, then **Show output** to check the result. Switching formats keeps your edits and doesn’t rerun recognition. If a symbol or layout can’t be converted to plain text, use LaTeX. With auto-copy on, switching formats updates the clipboard only while it still holds the copied result. Otherwise, click **Copy** or press **⌘Return**.
 
 With Smart Copy on, the choice applies to the current result. Use the down arrow beside **PNG** to save a rule for the app or return to Smart Copy. With Smart Copy off, your selection becomes the default. **Export Word Equation…** creates an editable DOCX using the converter in Microsoft Word installed in Applications.
 
@@ -90,6 +92,8 @@ History is off by default. If enabled, it saves up to 30 LaTeX formulas in `~/Li
 Use Xcode with Swift 6.2 or later. If `xcrun metal --version` fails, install the Metal toolchain with `xcodebuild -downloadComponent MetalToolchain`.
 
 Run `make run` from the repository root, or open `LatexOCR.xcodeproj` and run the LatexOCR scheme. The first build fetches Swift packages. Local builds use an ad hoc signature.
+
+**LatexOCR Debug** has separate preferences and screen recording permission. It skips update checks and exits if the release app is already running so they don’t compete for the capture shortcut. Save any edits and quit the release app before testing the Debug interface. Unit tests and command-line tools can run alongside it.
 
 [How to sign, notarize and package the app](Docs/Distribution.md)
 
