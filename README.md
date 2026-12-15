@@ -2,12 +2,11 @@
 
 LatexOCR turns a picture of an equation into editable LaTeX on an Apple silicon Mac. Press **Control–Command–M**, drag around the equation, and paste the result. Recognition and rendering run on your Mac.
 
-**[Download LatexOCR 0.4.0 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.4.0/LatexOCR-0.4.0-macOS-arm64.zip)** · Apple silicon · macOS 15 or later · [Release notes and SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.4.0)
+**[Download LatexOCR 0.4.0 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.4.0/LatexOCR-0.4.0-macOS-arm64-notarized.zip)** · Apple silicon · macOS 15 or later · [SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.4.0/LatexOCR-0.4.0-macOS-arm64-notarized.zip.sha256) · [Release notes](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.4.0)
 
-> [!WARNING]
-> **Pre-release · Signed with Developer ID · Not notarized.** Gatekeeper blocked this build in testing. macOS may prevent the downloaded app from opening. [Apple’s guidance](https://support.apple.com/en-us/102445)
->
-> **预发布版已签名，尚未通过 Apple 公证。** 实测 Gatekeeper 拦截了此版本，下载后 macOS 可能会阻止打开。
+This pre-release is signed with Developer ID and notarized by Apple. Choose the **-notarized.zip** file on the release page. The older ZIP has no notarization ticket.
+
+此预发布版已通过 Apple 公证。请下载带 **-notarized.zip** 后缀的文件，解压后将 **LatexOCR.app** 拖入“应用程序”文件夹。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/preview-dark.png">
