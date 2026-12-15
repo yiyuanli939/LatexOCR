@@ -1,0 +1,15 @@
+.DS_Store
+.build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.safetensors
+*.pyc
+__pycache__/
+dist/
+*.p8
+*.p12
+*.keychain-db
+*.xcarchive/
+.env
+.env.*

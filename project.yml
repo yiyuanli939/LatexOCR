@@ -1,0 +1,64 @@
+name: LatexOCR
+options:
+  bundleIdPrefix: org.latexocr
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+packages:
+  mlx-swift-lm:
+    url: https://github.com/ml-explore/mlx-swift-lm.git
+    exactVersion: 2.31.3
+  KeyboardShortcuts:
+    url: https://github.com/sindresorhus/KeyboardShortcuts.git
+    exactVersion: 3.1.0
+settings:
+  base:
+    ARCHS: arm64
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    GENERATE_INFOPLIST_FILE: YES
+    MARKETING_VERSION: 0.2.0
+    CURRENT_PROJECT_VERSION: 2
+targets:
+  LatexOCR:
+    type: application
+    platform: macOS
+    sources:
+      - Sources
+      - Resources/AppIcon.icns
+      - Resources/ThirdPartyNotices.txt
+      - path: Resources/KaTeX
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: mlx-swift-lm
+        product: MLXVLM
+      - package: mlx-swift-lm
+        product: MLXLMCommon
+      - package: KeyboardShortcuts
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.latexocr.LatexOCR
+        INFOPLIST_FILE: Resources/Info.plist
+        ENABLE_HARDENED_RUNTIME: YES
+  LatexOCRTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - Tests
+      - path: Benchmarks/images
+        type: folder
+        buildPhase: resources
+      - path: Benchmarks/cases.json
+        buildPhase: resources
+    dependencies:
+      - target: LatexOCR
+schemes:
+  LatexOCR:
+    build:
+      targets:
+        LatexOCR: all
+        LatexOCRTests: [test]
+    test:
+      targets: [LatexOCRTests]

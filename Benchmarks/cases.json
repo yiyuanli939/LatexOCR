@@ -1,0 +1,73 @@
+{
+  "warmup": {
+    "dpi": 144,
+    "latex": "x^2+y^2=25"
+  },
+  "scripts": {
+    "dpi": 144,
+    "latex": "a_{k+1}=3a_k^2-7b_{k-1}"
+  },
+  "fraction": {
+    "dpi": 144,
+    "latex": "q=\\frac{2s-\\sqrt{s^2+8t}}{3t+1}"
+  },
+  "integral": {
+    "dpi": 180,
+    "latex": "\\int_0^1 x^2(1-x)^3\\,dx=\\frac{1}{60}"
+  },
+  "sum": {
+    "dpi": 144,
+    "latex": "S_n=\\sum_{j=1}^n \\frac{(-1)^j}{2j+1}"
+  },
+  "derivatives": {
+    "dpi": 144,
+    "latex": "\\frac{\\partial u}{\\partial t}=\\alpha\\frac{\\partial^2 u}{\\partial x^2}-\\beta u"
+  },
+  "sets": {
+    "dpi": 180,
+    "latex": "A=\\{m\\in\\mathbb{Z}:m^2<37\\}"
+  },
+  "statistics": {
+    "dpi": 144,
+    "latex": "\\hat{\\theta}=\\frac{\\sum_{i=1}^n w_i x_i}{\\sum_{i=1}^n w_i}"
+  },
+  "matrix": {
+    "dpi": 144,
+    "latex": "B=\\begin{pmatrix}1&-2&0\\\\3&4&5\\\\0&-6&7\\end{pmatrix}"
+  },
+  "piecewise": {
+    "dpi": 180,
+    "latex": "h(t)=\\begin{cases}2-t&\\text{if }t<1\\\\t^2&\\text{if }t\\geq 1\\end{cases}"
+  },
+  "aligned": {
+    "dpi": 144,
+    "latex": "\\begin{aligned}4x+3y&=17\\\\2x-y&=1\\end{aligned}"
+  },
+  "nested": {
+    "dpi": 180,
+    "latex": "p=\\frac{1}{2+\\frac{3}{4+\\sqrt{5}}}"
+  },
+  "dark-integral": {
+    "dpi": 180,
+    "dark": true,
+    "latex": "\\int_0^1 x^2(1-x)^3\\,dx=\\frac{1}{60}"
+  },
+  "dark-matrix": {
+    "dpi": 144,
+    "dark": true,
+    "latex": "B=\\begin{pmatrix}1&-2&0\\\\3&4&5\\\\0&-6&7\\end{pmatrix}"
+  },
+  "lowres-scripts": {
+    "dpi": 79,
+    "latex": "a_{k+1}=3a_k^2-7b_{k-1}"
+  },
+  "lowres-sum": {
+    "dpi": 79,
+    "latex": "S_n=\\sum_{j=1}^n \\frac{(-1)^j}{2j+1}"
+  },
+  "dark-lowres-fraction": {
+    "dpi": 79,
+    "dark": true,
+    "latex": "q=\\frac{2s-\\sqrt{s^2+8t}}{3t+1}"
+  }
+}
