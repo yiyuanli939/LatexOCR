@@ -5,6 +5,15 @@ enum FormulaFormat: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var shortTitle: String {
+        switch self {
+        case .inline: L("Inline", "行内")
+        case .display: L("Display", "行间")
+        case .png: "PNG"
+        case .latex, .mathML: title
+        }
+    }
+
     var title: String {
         switch self {
         case .latex: "LaTeX"

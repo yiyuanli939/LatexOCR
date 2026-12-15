@@ -4,11 +4,11 @@
 
 按 **⌃⌘M**（Control–Command–M），框选一个公式。识别完成后，按 **⌘V** 粘贴。识别和预览都在 Mac 上完成，下载模型后可以离线使用。
 
-**[下载 Mac 版 0.6.2（ZIP）](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.2/LatexOCR-0.6.2-macOS-arm64.zip)** · [SHA-256 校验值](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.2/LatexOCR-0.6.2-macOS-arm64.zip.sha256) · [版本说明](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.2)
+**[下载 Mac 版 0.6.3（ZIP）](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.3/LatexOCR-0.6.3-macOS-arm64.zip)** · [SHA-256 校验值](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.3/LatexOCR-0.6.3-macOS-arm64.zip.sha256) · [版本说明](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.3)
 
 适用于搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac。应用已用 Developer ID 签名并通过 Apple 公证。
 
-**如果你还在用 0.6.1 或更早版本**，请手动下载 0.6.2，退出 LatexOCR，再替换「应用程序」中的旧版。自动更新从 0.6.2 开始提供。
+**如果你还在用 0.6.1 或更早版本**，请手动下载 0.6.3，退出 LatexOCR，再替换「应用程序」中的旧版。自动更新从 0.6.2 开始提供。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/preview-zh-dark.png">
@@ -26,7 +26,9 @@
 
 **没有录屏权限时**，按 macOS 自带的 **⌃⇧⌘4** 框选公式，截图会复制到剪贴板。点菜单栏的 **ƒ(x) → 粘贴图像** 即可识别，也可以直接打开图片文件。
 
-点窗口的**黄色按钮**或按 **⌘M**，面板会最小化到菜单栏，当前公式仍会保留。选择 **ƒ(x) → 显示 LatexOCR** 可以回到这条公式。也可以直接按 **⌃⌘M** 框选下一条，按 **Esc** 取消框选。
+拖动窗口边缘或四角可以调整大小，公式预览和源码编辑区会一起变化。下次打开时会沿用上次调整的尺寸。选择 **ƒ(x) → 恢复默认窗口大小** 可以还原。
+
+点右上角「…」旁的 **−**、点黄色按钮或按 **⌘M**，都能把窗口收进菜单栏，保留当前公式。选择 **ƒ(x) → 显示 LatexOCR** 可以回到这条公式。也可以直接按 **⌃⌘M** 框选下一条，按 **Esc** 取消框选。
 
 如果快捷键冲突，可在「设置 → 截图快捷键」中更改。界面语言默认跟随系统。可在「设置 → 语言」里切换简体中文和英文，无需重启。
 
@@ -52,7 +54,9 @@
 
 在「设置 → 智能复制 → 按应用设置…」中，可以修改规则、添加应用，或关闭首次切换时的自动调整。规则按应用标识符匹配，同一浏览器的所有标签页共用一条规则，网页版 Notion 也一样。
 
-「复制」旁的格式菜单只影响当前结果。要长期使用某个格式，可以在菜单中为该应用保存选择。若「应用程序」中已安装 Microsoft Word，选择「导出 Word 公式…」即可利用 Word 自带的转换器生成含可编辑公式的 DOCX 文件。
+识别后，直接在「复制」旁选择 **LaTeX、行内、行间、MathML 或 PNG**。切换格式会保留编辑过的源码，无需重新识别。开启自动复制后，如果剪贴板里还是这次的结果，切换格式会同步更新剪贴板。其他情况下，点「复制」或按 **⌘Return** 即可。
+
+开启智能复制时，手动选择只对这条公式生效。点 PNG 旁的下拉箭头，可以为当前应用记住格式，也可以恢复智能复制。关闭智能复制时，所选格式会成为默认值。若「应用程序」中已安装 Microsoft Word，选择「导出 Word 公式…」即可利用 Word 自带的转换器生成含可编辑公式的 DOCX 文件。
 
 ## 模型与内存
 

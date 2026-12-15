@@ -20,7 +20,8 @@ final class CaptureTests: XCTestCase {
     func testWorkspaceMinimizeButtonAndSystemCommandsShareOneAction() throws {
         let panel = WorkspacePanel()
         XCTAssertTrue(panel.styleMask.contains([.titled, .closable, .miniaturizable, .fullSizeContentView]))
-        XCTAssertFalse(panel.styleMask.contains(.resizable))
+        XCTAssertTrue(panel.styleMask.contains(.resizable))
+        XCTAssertEqual(panel.contentMinSize, WorkspaceView.minimumSize)
         XCTAssertEqual(panel.contentView?.bounds.size, WorkspaceView.size)
         let button = try XCTUnwrap(panel.standardWindowButton(.miniaturizeButton))
         XCTAssertTrue(button.isEnabled)
@@ -34,6 +35,39 @@ final class CaptureTests: XCTestCase {
         panel.miniaturize(nil)
         XCTAssertEqual(calls, 3)
         XCTAssertFalse(panel.isMiniaturized)
+    }
+
+    @MainActor
+    func testUserSizeSurvivesTemporaryScreenFitAndResetsAcrossLaunches() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let panel = WorkspacePanel(sizeDefaults: defaults)
+        let custom = CGSize(width: 738, height: 515)
+        panel.setContentSize(custom)
+        panel.rememberUserSize()
+        XCTAssertEqual(panel.preferredSize, custom)
+
+        let visible = CGRect(x: -600, y: 0, width: 600, height: 420)
+        panel.setFrame(ResultPlacement.fitting(panel.frame, in: visible), display: false)
+        XCTAssertEqual(panel.preferredSize, custom)
+        let reopened = WorkspacePanel(sizeDefaults: defaults)
+        XCTAssertEqual(reopened.preferredSize, custom)
+        reopened.restoreDefaultSize()
+        XCTAssertEqual(reopened.frame.size, WorkspaceView.size)
+        XCTAssertEqual(WorkspacePanel(sizeDefaults: defaults).preferredSize, WorkspaceView.size)
+    }
+
+    func testResultPlacementFitsSmallerScreenAndKeepsSizeWhenOnlyMarginsAreTight() {
+        let visible = CGRect(x: -820, y: 52, width: 820, height: 560)
+        let crop = CGRect(x: -242, y: 251, width: 128, height: 90)
+        for size in [CGSize(width: 812, height: 559), CGSize(width: 1000, height: 390),
+                     CGSize(width: 590, height: 900), CGSize(width: 1280, height: 800)] {
+            let result = ResultPlacement.frame(for: crop, size: size, visible: visible)
+            XCTAssertTrue(visible.contains(result))
+            XCTAssertEqual(result.width, min(size.width, visible.width))
+            XCTAssertEqual(result.height, min(size.height, visible.height))
+        }
     }
 
     @MainActor

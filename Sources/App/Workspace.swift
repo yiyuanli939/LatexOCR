@@ -682,7 +682,8 @@ final class Workspace: ObservableObject {
     }
 
     func chooseFormat(_ newFormat: FormulaFormat) {
-        let replace = autoCopy && copied && warning == nil && copiedStamp == clipboard.changeCount
+        guard canCopy(newFormat) else { return }
+        let previous = format
         switchDeadline = nil
         if smartCopy.enabled {
             temporaryFormat = newFormat
@@ -690,15 +691,23 @@ final class Workspace: ObservableObject {
             smartCopy.fallback = newFormat
             temporaryFormat = nil
         }
-        copied = false
-        if replace && canCopy(newFormat) { writeClipboard(newFormat, expected: copiedStamp) }
+        updateCopiedResult(from: previous)
     }
 
     func useAutomaticFormat() {
-        let replace = autoCopy && copied && warning == nil && copiedStamp == clipboard.changeCount
+        let previous = format
+        switchDeadline = nil
         temporaryFormat = nil
+        updateCopiedResult(from: previous)
+    }
+
+    private func updateCopiedResult(from previous: FormulaFormat) {
+        // Choosing the current format pins it for this result without a second copy.
+        refreshCopyState()
+        guard previous != format else { return }
+        let replace = autoCopy && copied && warning == nil
         copied = false
-        if replace && copyReady { writeClipboard(format, expected: copiedStamp) }
+        if replace && copyReady, let stamp = copiedStamp { writeClipboard(format, expected: stamp) }
     }
 
     func refreshCopyState() {

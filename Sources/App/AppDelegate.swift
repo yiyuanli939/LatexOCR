@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         NotificationCenter.default.addObserver(
             self, selector: #selector(retryShortcutIfNeeded), name: NSMenu.didEndTrackingNotification, object: nil
         )
-        window = WorkspacePanel()
+        window = WorkspacePanel(sizeDefaults: .standard)
         window.onCaptureKey = { [weak self] in self?.handleShortcut() }
         window.onMinimize = { [weak self] in self?.workspace.minimizeToMenuBar() }
         window.title = "LatexOCR"
@@ -59,6 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         window.level = .floating
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         let content = NSHostingView(rootView: WorkspaceView(model: workspace))
+        // The panel already sets contentMinSize including our custom title bar.
+        // A SwiftUI minimum here adds the system title-bar inset a second time.
         content.sizingOptions = []
         window.contentView = content
         window.center()
@@ -66,8 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             guard let window = self?.window,
                   let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) })
             else { return }
-            let frame = ResultPlacement.frame(for: rect, size: window.frame.size, visible: screen.visibleFrame)
-            window.setFrameOrigin(frame.origin)
+            let frame = ResultPlacement.frame(for: rect, size: window.preferredSize, visible: screen.visibleFrame)
+            window.setFrame(frame, display: false)
         }
         workspace.didCopyCapture = { [weak self] in self?.scheduleDismissal() }
         workspace.showWindow = { [weak self] active in self?.present(active) }
@@ -98,6 +100,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard let panel = notification.object as? NSWindow, panel === window else { return }
         workspace.panelVisible = panel.occlusionState.contains(.visible)
+    }
+
+    func windowWillStartLiveResize(_ notification: Notification) {
+        autoHide?.cancel()
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        window.rememberUserSize()
+        window.fitToScreenIfNeeded()
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        if window.isVisible { window.fitToScreenIfNeeded() }
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        window?.fitToScreenIfNeeded()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -138,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         add(L("Show LatexOCR", "显示 LatexOCR"), #selector(showApp), "macwindow")
         add(L("Minimize to Menu Bar", "最小化到菜单栏"), #selector(minimize), "minus", key: "m")
         minimizeItem = menu.items.last
+        add(L("Restore Default Window Size", "恢复默认窗口大小"), #selector(resetSize), "arrow.down.right.and.arrow.up.left")
         add(L("History", "历史记录"), #selector(history), "clock.arrow.circlepath")
         add(L("Models…", "模型…"), #selector(models), "cpu")
         add(L("Settings…", "设置…"), #selector(settings), "gearshape", key: ",")
@@ -243,6 +263,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func showApp() { present(true) }
+    @objc private func resetSize() {
+        window.restoreDefaultSize()
+        present(true)
+    }
     @objc private func minimize() { workspace.minimizeToMenuBar() }
     @objc private func checkUpdates() { workspace.updates.check() }
     @objc private func settings() { workspace.page = .settings; present(true) }

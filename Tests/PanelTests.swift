@@ -195,15 +195,16 @@ final class PanelTests: XCTestCase {
         try await exercise { workspace, _ in
             let view = NSHostingView(rootView: WorkspaceView(model: workspace))
             view.sizingOptions = []
-            let frame = NSRect(origin: .zero, size: WorkspaceView.size)
-            let window = CaptureKeyPanel(contentRect: frame, styleMask: [.titled, .closable, .fullSizeContentView],
-                                 backing: .buffered, defer: false)
+            let window = WorkspacePanel()
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.contentView = view
             window.isReleasedWhenClosed = false
             defer { window.close() }
-            @MainActor func shot(_ name: String, _ mode: NSAppearance.Name = .aqua) async throws {
+            @MainActor func shot(_ name: String, _ mode: NSAppearance.Name = .aqua,
+                                 size: CGSize? = nil) async throws {
+                let frame = NSRect(origin: .zero, size: size ?? WorkspaceView.size)
+                window.setContentSize(frame.size)
                 window.appearance = NSAppearance(named: mode)
                 view.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(300))
@@ -219,9 +220,11 @@ final class PanelTests: XCTestCase {
             defer { AppLanguage.english.activate() }
             workspace.language = .english
             try await shot("home")
+            try await shot("home-small", size: WorkspaceView.minimumSize)
             try await shot("night", .darkAqua)
             workspace.page = .models
             try await shot("models")
+            try await shot("models-small", size: WorkspaceView.minimumSize)
             workspace.page = .settings
             try await shot("settings")
             workspace.page = .history
@@ -241,7 +244,15 @@ final class PanelTests: XCTestCase {
                 for _ in 0..<600 where workspace.job != nil { try await Task.sleep(for: .milliseconds(50)) }
                 try await shot("result")
                 try await shot("result-dark", .darkAqua)
+                let source = workspace.latex
+                workspace.chooseFormat(.display)
+                try await shot("result-small", size: WorkspaceView.minimumSize)
+                try await shot("result-large", size: CGSize(width: 850, height: 600))
+                XCTAssertEqual(workspace.latex, source)
+                XCTAssertEqual(workspace.format, .display)
                 workspace.language = .chinese
+                workspace.chooseFormat(.inline)
+                try await shot("result-cn-small", .darkAqua, size: WorkspaceView.minimumSize)
                 try await shot("result-cn")
                 try await shot("result-cn-dark", .darkAqua)
                 workspace.language = .english

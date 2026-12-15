@@ -4,11 +4,11 @@ English · [简体中文](README.zh-CN.md)
 
 Press **⌃⌘M** (Control–Command–M), drag around an equation, then paste with **⌘V**. Recognition and preview run on your Mac. Once you download a model, you can work offline.
 
-**[Download 0.6.2 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.2/LatexOCR-0.6.2-macOS-arm64.zip)** · [SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.2/LatexOCR-0.6.2-macOS-arm64.zip.sha256) · [Release notes](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.2)
+**[Download 0.6.3 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.3/LatexOCR-0.6.3-macOS-arm64.zip)** · [SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.3/LatexOCR-0.6.3-macOS-arm64.zip.sha256) · [Release notes](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.3)
 
 Requires Apple silicon and macOS 15 or later. Signed with Developer ID and notarized by Apple.
 
-**Upgrading from 0.6.1 or earlier?** Download 0.6.2 manually, quit LatexOCR and replace the app in Applications. Automatic updates start with 0.6.2.
+**Upgrading from 0.6.1 or earlier?** Download 0.6.3 manually, quit LatexOCR and replace the app in Applications. Automatic updates start with 0.6.2.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/preview-dark.png">
@@ -26,7 +26,9 @@ Warnings and newer clipboard contents block automatic copying.
 
 **Without screen access**, use the macOS shortcut **⌃⇧⌘4** and drag around the equation to copy a screenshot. Choose **ƒ(x) → Paste Image** in the menu bar, or open an image file in LatexOCR.
 
-Click the **yellow window button** or press **⌘M** to minimize to the menu bar. Your current formula stays in the panel. Choose **ƒ(x) → Show LatexOCR** to return to it, or press **⌃⌘M** to select another equation directly. Press **Esc** while selecting to cancel.
+Drag any edge or corner to resize the window. Both the preview and the source editor grow with it. LatexOCR remembers the size. To reset it, choose **ƒ(x) → Restore Default Window Size**.
+
+Click **−** next to **…**, click the yellow window button or press **⌘M** to minimize to the menu bar. Your current formula stays in the panel. Choose **ƒ(x) → Show LatexOCR** to return to it, or press **⌃⌘M** to select another equation directly. Press **Esc** while selecting to cancel.
 
 Change **Settings → Capture shortcut** if another app uses ⌃⌘M. The interface follows macOS by default. **Settings → Language** offers **System**, **English** and **简体中文**.
 
@@ -50,7 +52,9 @@ Smart Copy is on by default. If you capture from a PDF, switch to your editor du
 
 Use **Settings → Smart Copy → App formats…** to change a rule, add an app or turn off adaptation on the first switch. Rules use app identifiers. All tabs in a browser share one rule, including Notion on the web.
 
-The format menu beside **Copy** overrides a single result. Choose **Remember** to save that format for the app. **Export Word Equation…** creates an editable DOCX using the converter in Microsoft Word installed in Applications.
+After recognition, select **LaTeX**, **Inline**, **Display**, **MathML** or **PNG** beside **Copy**. You can change formats without running recognition again. The editor keeps your LaTeX and any edits. If auto-copy is on and the clipboard still holds this result, changing formats updates it immediately. Otherwise, click **Copy** or press **⌘Return**.
+
+With Smart Copy on, the choice applies to the current result. Use the down arrow beside **PNG** to save a rule for the app or return to Smart Copy. With Smart Copy off, your selection becomes the default. **Export Word Equation…** creates an editable DOCX using the converter in Microsoft Word installed in Applications.
 
 ## Models and memory
 

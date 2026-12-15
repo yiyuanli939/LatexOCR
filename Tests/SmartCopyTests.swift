@@ -113,6 +113,56 @@ final class SmartCopyTests: XCTestCase {
         }
     }
 
+    func testSwitchingFormatsAfterRecognitionReusesOneResult() async throws {
+        try await exercise { workspace, board, _ in
+            workspace.applicationActivated(reader)
+            try await read(workspace)
+            let source = workspace.latex
+            let preview = try XCTUnwrap(workspace.preview)
+            let stamp = board.changeCount
+            workspace.chooseFormat(.latex)
+            workspace.applicationActivated(word)
+            XCTAssertEqual(board.changeCount, stamp, "Pinning the selected format should not write again")
+            XCTAssertEqual(workspace.temporaryFormat, .latex)
+            workspace.chooseFormat(.inline)
+            XCTAssertEqual(board.string(forType: .string), "$\(source)$")
+            workspace.chooseFormat(.display)
+            XCTAssertEqual(board.string(forType: .string), "$$\n\(source)\n$$")
+            workspace.chooseFormat(.mathML)
+            XCTAssertEqual(board.string(forType: .string), preview.mathML)
+            workspace.chooseFormat(.png)
+            XCTAssertNotNil(board.data(forType: .png))
+            workspace.useAutomaticFormat()
+            XCTAssertEqual(board.string(forType: .string), source)
+            XCTAssertEqual(workspace.latex, source)
+            XCTAssertTrue(workspace.preview?.ink === preview.ink)
+            XCTAssertNil(workspace.job)
+        }
+    }
+
+    func testFormatAfterEditKeepsEditedTextUntilManualCopy() async throws {
+        try await exercise { workspace, board, _ in
+            workspace.autoCopy = false
+            workspace.restore("x")
+            workspace.copy()
+            let stamp = board.changeCount
+            workspace.edit("x+1")
+            workspace.chooseFormat(.inline)
+            workspace.chooseFormat(.png)
+            workspace.chooseFormat(.mathML)
+            XCTAssertEqual(workspace.format, .inline)
+            XCTAssertEqual(workspace.latex, "x+1")
+            XCTAssertEqual(board.changeCount, stamp)
+            workspace.copy()
+            XCTAssertEqual(board.string(forType: .string), "$x+1$")
+            workspace.chooseFormat(.display)
+            XCTAssertFalse(workspace.copied)
+            XCTAssertEqual(board.string(forType: .string), "$x+1$")
+            workspace.copy()
+            XCTAssertEqual(board.string(forType: .string), "$$\nx+1\n$$")
+        }
+    }
+
     func testImageIsTransparentAndEditsCannotCopyAnOldPreview() async throws {
         try await exercise { workspace, board, _ in
             workspace.applicationActivated(slides)

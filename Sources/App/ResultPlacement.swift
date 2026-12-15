@@ -1,15 +1,24 @@
 import CoreGraphics
 
-/// Place the inspector beside the crop on its own display. For a very large
-/// selection, minimize the intersection while keeping all four controls visible.
+/// Keep the inspector reachable on the display containing the selected formula.
 enum ResultPlacement {
+    static func fitting(_ frame: CGRect, in visible: CGRect) -> CGRect {
+        let width = min(frame.width, visible.width)
+        let height = min(frame.height, visible.height)
+        return CGRect(x: min(max(frame.minX, visible.minX), visible.maxX - width),
+                      y: min(max(frame.minY, visible.minY), visible.maxY - height),
+                      width: width, height: height)
+    }
+
     static func frame(for selection: CGRect, size: CGSize, visible: CGRect) -> CGRect {
         let pad: CGFloat = 12
-        let bounds = visible.insetBy(dx: pad, dy: pad)
+        // Give up the margins before shrinking a user-sized window.
+        func margin(_ spare: CGFloat) -> CGFloat {
+            min(pad, max(0, (spare / 2).rounded(.down)))
+        }
+        let bounds = visible.insetBy(dx: margin(visible.width - size.width), dy: margin(visible.height - size.height))
         func fit(_ x: CGFloat, _ y: CGFloat) -> CGRect {
-            CGRect(x: min(max(x, bounds.minX), max(bounds.minX, bounds.maxX - size.width)),
-                   y: min(max(y, bounds.minY), max(bounds.minY, bounds.maxY - size.height)),
-                   width: size.width, height: size.height)
+            fitting(CGRect(origin: CGPoint(x: x, y: y), size: size), in: bounds)
         }
         let top = selection.maxY - size.height
         let candidates = [

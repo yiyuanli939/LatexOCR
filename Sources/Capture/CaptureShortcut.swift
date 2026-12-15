@@ -46,16 +46,55 @@ class CaptureKeyPanel: NSPanel {
 @MainActor
 final class WorkspacePanel: CaptureKeyPanel {
     var onMinimize: (() -> Void)?
+    private static let sizeKey = "workspaceWindowSize"
+    private let sizeDefaults: UserDefaults?
+    private(set) var preferredSize: NSSize
 
-    init() {
-        super.init(contentRect: NSRect(origin: .zero, size: WorkspaceView.size),
-                   styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+    init(sizeDefaults: UserDefaults? = nil) {
+        self.sizeDefaults = sizeDefaults
+        var size = WorkspaceView.size
+        if let values = sizeDefaults?.array(forKey: Self.sizeKey) as? [Double],
+           values.count == 2, values.allSatisfy({ $0.isFinite && $0 > 0 }) {
+            size = NSSize(width: max(CGFloat(values[0]), WorkspaceView.minimumSize.width),
+                          height: max(CGFloat(values[1]), WorkspaceView.minimumSize.height))
+        }
+        preferredSize = size
+        var initialFrame = NSRect(origin: .zero, size: size)
+        if let screen = NSScreen.main {
+            initialFrame = ResultPlacement.fitting(initialFrame, in: screen.visibleFrame)
+        }
+        super.init(contentRect: initialFrame,
+                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                    backing: .buffered, defer: false)
+        contentMinSize = WorkspaceView.minimumSize
         let button = standardWindowButton(.miniaturizeButton)
         button?.target = self
         button?.action = #selector(performMiniaturize(_:))
         button?.isEnabled = true
         refreshLanguage()
+    }
+
+    // Only a user resize is a new preference. Capture placement and switching
+    // to a smaller screen can temporarily reduce the frame.
+    func rememberUserSize() {
+        preferredSize = frame.size
+        sizeDefaults?.set([Double(preferredSize.width), Double(preferredSize.height)], forKey: Self.sizeKey)
+    }
+
+    func restoreDefaultSize() {
+        preferredSize = WorkspaceView.size
+        sizeDefaults?.removeObject(forKey: Self.sizeKey)
+        let proposed = NSRect(x: frame.midX - preferredSize.width / 2, y: frame.maxY - preferredSize.height,
+                              width: preferredSize.width, height: preferredSize.height)
+        let visible = (screen ?? NSScreen.main)?.visibleFrame ?? proposed
+        setFrame(ResultPlacement.fitting(proposed, in: visible), display: true)
+    }
+
+    func fitToScreenIfNeeded() {
+        guard !inLiveResize, let visible = (screen ?? NSScreen.main)?.visibleFrame,
+              screen == nil || frame.width > visible.width || frame.height > visible.height else { return }
+        let adjusted = ResultPlacement.fitting(frame, in: visible)
+        if adjusted != frame { setFrame(adjusted, display: true) }
     }
 
     func refreshLanguage() {

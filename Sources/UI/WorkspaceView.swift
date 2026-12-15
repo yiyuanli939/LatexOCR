@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct WorkspaceView: View {
     static let size = CGSize(width: 592, height: 424)
+    static let minimumSize = CGSize(width: 500, height: 370)
     @ObservedObject var model: Workspace
     @State private var firstDownload = ModelStore.Model.preferred
     @State private var dropping = false
@@ -29,14 +30,15 @@ struct WorkspaceView: View {
         }
         .environment(\.locale, Locale(identifier: L("en", "zh-Hans")))
         .buttonStyle(InkButton())
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(minWidth: Self.minimumSize.width, idealWidth: Self.size.width, maxWidth: .infinity,
+               minHeight: Self.minimumSize.height, idealHeight: Self.size.height, maxHeight: .infinity)
         .background(Ink.paper).foregroundStyle(Ink.text).tint(Ink.jade)
         .ignoresSafeArea()
         .onExitCommand {
             if enlarged { enlarged = false }
             else if model.job != nil { model.cancelJob() }
             else if model.page != .formula { model.page = .formula }
-            else { _ = model.hideWindow() }
+            else { model.minimizeToMenuBar() }
         }
         .onChange(of: model.job) { _, job in if job != nil { enlarged = false } }
         .onChange(of: model.preview == nil) { _, empty in if empty { enlarged = false } }
@@ -68,6 +70,13 @@ struct WorkspaceView: View {
                 section(L("Settings", "设置"), .settings)
             }
             Spacer(minLength: 0)
+            Button(action: model.minimizeToMenuBar) {
+                Image(systemName: "minus")
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 20, height: 30).contentShape(Rectangle())
+            }
+            .accessibilityLabel(L("Minimize to Menu Bar", "最小化到菜单栏"))
+            .help(L("Minimize to Menu Bar  ⌘M", "最小化到菜单栏  ⌘M"))
             Menu {
                 Button(L("Capture Equation", "截取公式"), systemImage: "viewfinder", action: model.snip)
                     .disabled(!model.ready)
@@ -91,7 +100,7 @@ struct WorkspaceView: View {
                 Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
                     .frame(width: 33, height: 28).contentShape(Rectangle())
             }.inkMenu().accessibilityLabel(L("More actions", "更多操作")).help(L("More actions", "更多操作"))
-                .frame(width: 78, alignment: .trailing).padding(.trailing, 14)
+                .frame(width: 42, alignment: .trailing).padding(.trailing, 14)
         }.frame(height: 49)
     }
 
@@ -176,16 +185,17 @@ struct WorkspaceView: View {
         }.inkMenu().help(L("Choose the model for new captures", "选择截取公式时使用的模型"))
     }
 
-    private func capture(large: Bool) -> some View {
+    private func capture(large: Bool, compact: Bool = false, showKey: Bool = true) -> some View {
         Button(action: model.snip) {
             HStack(spacing: large ? 10 : 7) {
                 Image(systemName: "viewfinder").font(.system(size: large ? 17 : 14, weight: .medium))
-                Text(large ? L("Capture equation", "截取公式") : L("Capture", "截取"))
-                if !model.conflict, !model.shortcut.isEmpty {
+                if !compact { Text(large ? L("Capture equation", "截取公式") : L("Capture", "截取")) }
+                if showKey, !model.conflict, !model.shortcut.isEmpty {
                     KeyHint(text: model.shortcut).padding(.leading, large ? 12 : 0)
                 }
             }
         }.buttonStyle(InkButton(kind: large ? .main : .tool, large: large))
+            .accessibilityLabel(L("Capture equation", "截取公式"))
             .help(L("Select a new equation \(model.shortcut)", "截取新公式  \(model.shortcut)"))
     }
 
@@ -253,14 +263,19 @@ struct WorkspaceView: View {
                 }
             }.font(.system(size: 11.5, weight: .medium)).foregroundStyle(Ink.quiet)
                 .padding(.horizontal, 16).frame(height: 38)
-            formula
-            if !enlarged {
-                Hairline().padding(.horizontal, 24)
-                if model.job == .reading {
-                    busy(L("Recognizing equation", "正在识别公式"))
-                } else {
-                    editor
+            GeometryReader { area in
+                VStack(spacing: 0) {
+                    formula
+                    if !enlarged {
+                        Hairline().padding(.horizontal, 24)
+                        if model.job == .reading {
+                            busy(L("Recognizing equation", "正在识别公式"))
+                        } else {
+                            editor.frame(height: max(88, area.size.height * 0.48))
+                        }
+                    }
                 }
+                .frame(width: area.size.width, height: area.size.height)
             }
             Hairline()
             actions
@@ -270,11 +285,15 @@ struct WorkspaceView: View {
     private var formula: some View {
         ZStack {
             if !model.showOriginal, let image = model.preview?.ink {
-                Image(decorative: image, scale: 2).renderingMode(.template)
-                    .resizable().interpolation(.high).scaledToFit()
-                    .frame(maxWidth: max(92, CGFloat(image.width) * (enlarged ? 1.4 : 0.69)),
-                           maxHeight: max(50, CGFloat(image.height) * (enlarged ? 1.4 : 0.69)))
-                    .foregroundStyle(Ink.text).accessibilityLabel(model.latex)
+                GeometryReader { area in
+                    let scale = enlarged ? 1.4 : min(1.2, max(0.69, area.size.height / 180))
+                    Image(decorative: image, scale: 2).renderingMode(.template)
+                        .resizable().interpolation(.high).scaledToFit()
+                        .frame(maxWidth: max(92, CGFloat(image.width) * scale),
+                               maxHeight: max(50, CGFloat(image.height) * scale))
+                        .frame(width: area.size.width, height: area.size.height)
+                        .foregroundStyle(Ink.text).accessibilityLabel(model.latex)
+                }
             } else if let source = model.source, model.showOriginal || model.preview == nil && !model.editing {
                 Image(decorative: source, scale: 1).resizable().interpolation(.high).scaledToFit()
                     .accessibilityLabel(L("Original selection", "原始选区"))
@@ -292,6 +311,11 @@ struct WorkspaceView: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 4) {
                 TeXMark(size: 17)
+                if let target = outputHint {
+                    Image(systemName: "arrow.right").font(.system(size: 10)).padding(.horizontal, 3)
+                    Text(target).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                        .foregroundStyle(Ink.jade).help(target)
+                }
                 Spacer(minLength: 0)
                 if model.job == .retrying {
                     ProgressView().controlSize(.small)
@@ -323,64 +347,102 @@ struct WorkspaceView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 12)
-        .frame(height: model.error == nil && model.warning == nil ? 138 : 116)
     }
 
-    private var copyLabel: String {
-        guard model.smartCopy.enabled, model.temporaryFormat == nil,
-              let app = model.copyApp, model.smartCopy.rule(for: app) != nil else { return model.format.title }
-        let short = app.name.replacingOccurrences(of: "Microsoft ", with: "")
-        let name = short.count > 12 ? String(short.prefix(11)) + "…" : short
-        return name + " · " + (model.format == .png ? "PNG" : model.format.title)
+    private var outputHint: String? {
+        let format: String? = switch model.format {
+        case .latex: nil
+        case .inline: "$…$"
+        case .display: "$$…$$"
+        case .mathML: "MathML"
+        case .png: "PNG"
+        }
+        if model.smartCopy.enabled, model.temporaryFormat == nil, let app = model.copyApp,
+           model.smartCopy.rule(for: app) != nil {
+            return [format, app.name].compactMap { $0 }.joined(separator: " · ")
+        }
+        return format
+    }
+
+    private var formatOptions: some View {
+        Menu {
+            if model.smartCopy.enabled {
+                if let app = model.copyApp {
+                    Button(L("Remember \(model.format.title) for \(app.name)",
+                             "在 \(app.name) 中始终使用 \(model.format.title)")) {
+                        model.setRule(model.format, for: app)
+                    }
+                }
+                if model.temporaryFormat != nil {
+                    Button(L("Use Smart Copy", "使用智能复制"), action: model.useAutomaticFormat)
+                }
+                Divider()
+            }
+            Button(L("Export Word Equation…", "导出 Word 公式…"), systemImage: "doc.badge.arrow.up", action: model.exportWord)
+                .disabled(!WordExporter.available || !model.canExport)
+            Button(L("Copy Settings…", "复制设置…")) { model.page = .settings }
+        } label: {
+            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                .frame(width: 24, height: 28).contentShape(Rectangle())
+        }
+        .inkMenu()
+        .accessibilityLabel(L("More copy options", "更多复制选项"))
+        .help(L("Copy settings and Word export", "复制设置与 Word 导出"))
+    }
+
+    private var formatBar: some View {
+        HStack(spacing: 1) {
+            ForEach(FormulaFormat.allCases) { option in
+                let selected = model.format == option
+                Button { model.chooseFormat(option) } label: {
+                    Text(option.shortTitle)
+                        .font(.system(size: 12, weight: .medium))
+                        .fixedSize().padding(.horizontal, 8).frame(height: 28)
+                        .foregroundStyle(selected ? Ink.jade : Ink.quiet)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(Ink.paper).strokeBorder(Ink.line, lineWidth: 0.5)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.canCopy(option))
+                .accessibilityLabel(option.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .help(option.title)
+            }
+            Rectangle().fill(Ink.line).frame(width: 1, height: 14).padding(.horizontal, 2)
+            formatOptions
+        }
+        .padding(3)
+        .background(Ink.hover, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L("Copy format", "复制格式"))
     }
 
     private var actions: some View {
-        HStack(spacing: 14) {
-            capture(large: false)
-            Spacer()
-            Menu {
-                if model.smartCopy.enabled, let app = model.copyApp {
-                    Text(L("Smart Copy · \(app.name)", "智能复制 · \(app.name)"))
-                }
-                Picker(L("Copy as", "复制为"), selection: Binding(get: { model.format }, set: model.chooseFormat)) {
-                    ForEach(FormulaFormat.allCases) { option in
-                        Text(option.title).tag(option).disabled(!model.canCopy(option))
-                    }
-                }.pickerStyle(.inline)
-                if model.smartCopy.enabled {
-                    Divider()
-                    if let app = model.copyApp {
-                        Button(L("Remember \(model.format.title) for \(app.name)",
-                                 "在 \(app.name) 中始终使用 \(model.format.title)")) {
-                            model.setRule(model.format, for: app)
-                        }
-                    }
-                    if model.temporaryFormat != nil {
-                        Button(L("Use Smart Copy", "使用智能复制"), action: model.useAutomaticFormat)
-                    }
-                }
-                Divider()
-                Button(L("Export Word Equation…", "导出 Word 公式…"), systemImage: "doc.badge.arrow.up", action: model.exportWord)
-                    .disabled(!WordExporter.available || !model.canExport)
-            } label: {
-                HStack(spacing: 6) {
-                    Text(copyLabel)
-                    Image(systemName: "chevron.down").font(.system(size: 10))
-                }.font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-            }.inkMenu().accessibilityLabel(L("Copy format", "复制格式"))
-                .accessibilityValue(copyLabel)
-                .help(model.copyApp.map { L("Copy format for \($0.name)", "\($0.name) 的复制格式") }
-                      ?? L("Copy format", "复制格式"))
-            Button { model.copy() } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: model.copied ? "checkmark" : "doc.on.doc")
-                    Text(model.copied ? L("Copied", "已复制") : L("Copy", "复制"))
-                    if !model.copied { KeyHint(text: "⌘↩") }
-                }.frame(minWidth: 96)
-            }.buttonStyle(InkButton(kind: model.copied ? .success : .main))
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!model.copyReady)
-        }.padding(.horizontal, 17).frame(height: 61).background(Ink.soft)
+        GeometryReader { area in
+            let compact = area.size.width < 584
+            HStack(spacing: 8) {
+                capture(large: false, compact: compact, showKey: area.size.width >= 700)
+                Spacer(minLength: 0)
+                formatBar
+                Button { model.copy() } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: model.copied ? "checkmark" : "doc.on.doc")
+                        Text(model.copied ? L("Copied", "已复制") : L("Copy", "复制"))
+                        if !compact && !model.copied { KeyHint(text: "⌘↩") }
+                    }.fixedSize().frame(minWidth: compact ? 64 : 96)
+                }.buttonStyle(InkButton(kind: model.copied ? .success : .main))
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .help(L("Copy as \(model.format.title)  ⌘↩", "复制为\(model.format.title)  ⌘↩"))
+                    .disabled(!model.copyReady)
+            }
+            .padding(.horizontal, compact ? 12 : 17)
+            .frame(width: area.size.width, height: area.size.height)
+        }.frame(height: 61).background(Ink.soft)
     }
 
     private func busy(_ text: String) -> some View {
