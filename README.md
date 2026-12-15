@@ -2,7 +2,12 @@
 
 LatexOCR turns a picture of an equation into editable LaTeX on an Apple silicon Mac. Press **Control–Command–M**, drag around the equation, and paste the result. Recognition and rendering run on your Mac.
 
-**[macOS releases](https://github.com/yiyuanli939/LatexOCR/releases)** · Apple silicon · macOS 15 or later
+**[Download LatexOCR 0.4.0 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.4.0/LatexOCR-0.4.0-macOS-arm64.zip)** · Apple silicon · macOS 15 or later · [Release notes and SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.4.0)
+
+> [!WARNING]
+> **Pre-release · Signed with Developer ID · Not notarized.** Gatekeeper blocked this build in testing. macOS may prevent the downloaded app from opening. [Apple’s guidance](https://support.apple.com/en-us/102445)
+>
+> **预发布版已签名，尚未通过 Apple 公证。** 实测 Gatekeeper 拦截了此版本，下载后 macOS 可能会阻止打开。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/preview-dark.png">
