@@ -11,6 +11,9 @@ packages:
   mlx-swift-lm:
     url: https://github.com/ml-explore/mlx-swift-lm.git
     exactVersion: 2.31.3
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.0
   KeyboardShortcuts:
     url: https://github.com/sindresorhus/KeyboardShortcuts.git
     exactVersion: 3.1.0
@@ -21,8 +24,8 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: 0.6.1
-    CURRENT_PROJECT_VERSION: 9
+    MARKETING_VERSION: 0.6.2
+    CURRENT_PROJECT_VERSION: 10
 targets:
   LatexOCR:
     type: application
@@ -47,6 +50,7 @@ targets:
       - package: mlx-swift-lm
         product: MLXLMCommon
       - package: KeyboardShortcuts
+      - package: Sparkle
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.latexocr.LatexOCR

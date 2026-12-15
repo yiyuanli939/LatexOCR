@@ -5,7 +5,8 @@ import AppKit
 final class SelectionPanel: CaptureKeyPanel {
     override var canBecomeKey: Bool { true }
 
-    init?(screen: NSScreen, completion: @escaping (CaptureRegion?) -> Void) {
+    init?(screen: NSScreen, onDrag: @escaping () -> Void, onShortcut: @escaping () -> Void,
+          completion: @escaping (CaptureRegion?) -> Void) {
         let key = NSDeviceDescriptionKey("NSScreenNumber")
         guard let displayID = screen.deviceDescription[key] as? CGDirectDisplayID else { return nil }
         let frame = screen.frame
@@ -29,6 +30,7 @@ final class SelectionPanel: CaptureKeyPanel {
         overlay.setAccessibilityRole(.group)
         overlay.setAccessibilityLabel(L("Drag around an equation. Press Escape to cancel.",
                                         "拖动鼠标框选公式，按 Esc 键取消。"))
+        overlay.onDrag = onDrag
         overlay.onFinish = { [weak self] rect in
             guard let self, let rect else {
                 completion(nil)
@@ -36,7 +38,7 @@ final class SelectionPanel: CaptureKeyPanel {
             }
             completion(CaptureRegion(displayID: displayID, screenFrame: frame, selection: self.convertToScreen(rect)))
         }
-        onCaptureKey = { completion(nil) }
+        onCaptureKey = onShortcut
         contentView = overlay
         makeFirstResponder(overlay)
     }
@@ -104,6 +106,7 @@ private enum SelectionInk {
 }
 
 private final class SelectionView: NSView {
+    var onDrag: (() -> Void)?
     var onFinish: ((CGRect?) -> Void)?
     private var anchor: CGPoint?
     private var selection: CGRect?
@@ -148,6 +151,12 @@ private final class SelectionView: NSView {
             x: anchor.x, y: anchor.y, width: end.x - anchor.x, height: end.y - anchor.y
         ).standardized.intersection(bounds)
         updateSelection(rect.isEmpty ? nil : rect, pointer: end)
+        // Mouse-up also calls this method to correct the final coordinates.
+        // A click or a last-moment adjustment needs no speculative warm-up.
+        if let onDrag, event.type == .leftMouseDragged, CaptureRegion.isValidDrag(rect) {
+            self.onDrag = nil
+            onDrag()
+        }
     }
 
     private func updateSelection(_ rect: CGRect?, pointer: CGPoint) {

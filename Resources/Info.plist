@@ -8,5 +8,21 @@
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
     <string>Capture the region you select to recognize mathematical formulas on this Mac.</string>
+    <key>SUFeedURL</key>
+    <string>https://raw.githubusercontent.com/yiyuanli939/LatexOCR/main/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>xUVSnm/uQTUycsUCI7f7vRRg4TPnRthqM4IuAubATG4=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUAutomaticallyUpdate</key>
+    <true/>
+    <key>SUScheduledCheckInterval</key>
+    <integer>86400</integer>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SURequireFeedBundleIdentifier</key>
+    <true/>
 </dict>
 </plist>

@@ -5,6 +5,72 @@ import ScreenCaptureKit
 
 final class CaptureTests: XCTestCase {
     @MainActor
+    func testShortcutGateAcceptsFirstPressAndDoesNotExtendTheIntervalForDuplicates() {
+        let gate = CaptureShortcutGate()
+        let start = ContinuousClock.Instant.now
+        XCTAssertTrue(gate.shouldTrigger(at: start))
+        XCTAssertFalse(gate.shouldTrigger(at: start))
+        XCTAssertFalse(gate.shouldTrigger(at: start + .milliseconds(119)))
+        XCTAssertTrue(gate.shouldTrigger(at: start + .milliseconds(120)))
+        XCTAssertFalse(gate.shouldTrigger(at: start + .milliseconds(125)))
+        XCTAssertTrue(gate.shouldTrigger(at: start + .milliseconds(300)))
+    }
+
+    @MainActor
+    func testWorkspaceMinimizeButtonAndSystemCommandsShareOneAction() throws {
+        let panel = WorkspacePanel()
+        XCTAssertTrue(panel.styleMask.contains([.titled, .closable, .miniaturizable, .fullSizeContentView]))
+        XCTAssertFalse(panel.styleMask.contains(.resizable))
+        XCTAssertEqual(panel.contentView?.bounds.size, WorkspaceView.size)
+        let button = try XCTUnwrap(panel.standardWindowButton(.miniaturizeButton))
+        XCTAssertTrue(button.isEnabled)
+        XCTAssertTrue(button.target === panel)
+        var calls = 0
+        panel.onMinimize = { calls += 1 }
+        XCTAssertTrue(button.sendAction(button.action, to: button.target))
+        XCTAssertEqual(calls, 1)
+        panel.performMiniaturize(nil)
+        XCTAssertEqual(calls, 2)
+        panel.miniaturize(nil)
+        XCTAssertEqual(calls, 3)
+        XCTAssertFalse(panel.isMiniaturized)
+    }
+
+    @MainActor
+    func testWorkspaceMinimizeHidesWithoutClosingOrUsingTheDock() {
+        let panel = WorkspacePanel()
+        panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
+        panel.ignoresMouseEvents = true
+        panel.alphaValue = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: panel, queue: nil
+        ) { _ in XCTFail("Minimizing must not close the workspace") }
+        defer {
+            NotificationCenter.default.removeObserver(observer)
+            panel.orderOut(nil)
+        }
+        panel.orderFront(nil)
+        XCTAssertTrue(panel.isVisible)
+        panel.performMiniaturize(nil)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(panel.isMiniaturized)
+    }
+
+    @MainActor
+    func testWorkspaceMinimizeHintUpdatesWithoutRecreatingThePanel() throws {
+        let original: AppLanguage = AppLanguage.isChinese ? .chinese : .english
+        defer { original.activate() }
+        AppLanguage.english.activate()
+        let panel = WorkspacePanel()
+        let button = try XCTUnwrap(panel.standardWindowButton(.miniaturizeButton))
+        XCTAssertEqual(button.toolTip, "Minimize to Menu Bar")
+        AppLanguage.chinese.activate()
+        panel.refreshLanguage()
+        XCTAssertEqual(button.toolTip, "最小化到菜单栏")
+    }
+
+    @MainActor
     func testPanelShortcutRespectsCustomBindingRecorderAndKeyUp() throws {
         func key(_ type: NSEvent.EventType) throws -> NSEvent {
             try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [.control, .command],

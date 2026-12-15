@@ -94,6 +94,7 @@ struct PreferencesView: View {
         }
         Text(L("Only LaTeX is saved. Images stay in memory. Turning history off deletes saved formulas.", "只保留 LaTeX 源码，不保存截图。关闭历史记录会删除已保存的公式。"))
             .font(.caption).foregroundStyle(Ink.quiet).padding(.top, 10).fixedSize(horizontal: false, vertical: true)
+        UpdatePreferences(updates: model.updates).padding(.top, 15)
     }
 
     @ViewBuilder private var formats: some View {
@@ -313,5 +314,30 @@ struct HistoryView: View {
                 }
             }
         }
+    }
+}
+
+private struct UpdatePreferences: View {
+    @ObservedObject var updates: AppUpdates
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Hairline()
+            HStack {
+                Text("LatexOCR " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                Button(updates.pending ? L("Update LatexOCR…", "更新 LatexOCR…") : L("Check for Updates…", "检查更新…"),
+                       action: updates.check).disabled(!updates.canCheck)
+            }
+            Toggle(L("Check daily for updates", "每天自动检查更新"),
+                   isOn: Binding(get: { updates.checks }, set: updates.setChecks))
+            Toggle(L("Download updates and install on quit", "自动下载更新，退出时安装"),
+                   isOn: Binding(get: { updates.checks && updates.downloads }, set: updates.setDownloads))
+                .disabled(!updates.checks)
+            Text(L("Updates come from GitHub. Models are downloaded separately.",
+                   "应用更新来自 GitHub，识别模型单独下载。"))
+                .font(.caption).foregroundStyle(Ink.quiet)
+        }.font(.system(size: 13)).toggleStyle(.switch).controlSize(.small)
     }
 }

@@ -47,7 +47,14 @@ final class Workspace: ObservableObject {
     @Published var panelVisible = true
     @Published private(set) var verifiedModel: Model?
     @Published private(set) var verifying = false
+    let updates = AppUpdates()
     private let capture = RegionCapture()
+    private let shortcutGate = CaptureShortcutGate()
+    private var selectionID: UUID?
+    private var restoreAfterCancel = false
+    private var minimized = false
+    var requestRestart: () -> Void = {}
+    var capturing: Bool { selectionID != nil }
     private var jobTask: Task<Void, Never>?
     private var editTask: Task<Void, Never>?
     private var selectionTask: Task<Void, Never>?
@@ -151,8 +158,10 @@ final class Workspace: ObservableObject {
         if key != nil && !KeyboardShortcuts.isEnabled(for: .captureFormula) {
             KeyboardShortcuts.enable(.captureFormula)
         }
-        shortcut = key?.description ?? ""
-        conflict = key != nil && !KeyboardShortcuts.isEnabled(for: .captureFormula)
+        let name = key?.description ?? ""
+        let unavailable = key != nil && !KeyboardShortcuts.isEnabled(for: .captureFormula)
+        if shortcut != name { shortcut = name }
+        if conflict != unavailable { conflict = unavailable }
     }
 
     func selectPrimary(_ model: Model) {
@@ -228,7 +237,7 @@ final class Workspace: ObservableObject {
         if model == models.primary { releaseMemory() }
         downloading = target.model
         progress = 0
-        errorMessage = nil
+        dismissError()
         job = .downloading
         let report: @Sendable (Double) -> Void = { [weak self] value in
             Task { @MainActor [weak self] in
@@ -256,30 +265,73 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func minimizeToMenuBar() {
+        minimized = true
+        _ = hideWindow()
+    }
+
+    func windowPresented() { minimized = false }
+
+    func captureShortcut() {
+        guard shortcutGate.shouldTrigger() else { return }
+        snip()
+    }
+
+    private func cancelSelection(restoring: Bool = false) {
+        guard capturing else { return }
+        selectionID = nil
+        selectionTask?.cancel()
+        selectionTask = nil
+        capture.cancel()
+        if restoring && restoreAfterCancel && !minimized { showWindow(false) }
+    }
+
     func snip() {
         guard NSApp.modalWindow == nil else { return }
+        if capturing { cancelSelection(restoring: true); return }
         guard ready, job != .downloading else { page = .formula; showWindow(true); return }
-        if let selectionTask { selectionTask.cancel(); capture.cancel(); return }
         cancelJob()
         switchDeadline = nil
         let stamp = clipboard.changeCount
-        let wasVisible = hideWindow()
-        warmUp()
-        selectionTask = Task {
-            defer { selectionTask = nil }
+        let id = UUID()
+        selectionID = id
+        restoreAfterCancel = hideWindow()
+        let restore = restoreAfterCancel
+        // Show the crosshair before doing any model work. Even a cold start
+        // only begins loading weights when the user actually starts dragging.
+        selectionTask = Task(priority: .userInitiated) { [self] in
+            guard selectionID == id, !Task.isCancelled else { return }
+            defer {
+                if selectionID == id { selectionTask = nil; selectionID = nil }
+            }
             do {
-                if let image = try await capture.select(), !Task.isCancelled {
+                let image = try await capture.select(onDrag: { [weak self] in
+                    guard let self, self.selectionID == id else { return }
+                    self.warmUp()
+                }, onShortcut: { [weak self] in self?.captureShortcut() })
+                guard selectionID == id, !Task.isCancelled else { return }
+                selectionID = nil
+                selectionTask = nil
+                if let image {
+                    minimized = false
                     if let rect = capture.lastScreenRect { placeResult(rect) }
                     recognize(image, fromCapture: true, clipboardAtStart: stamp)
-                } else if wasVisible { showWindow(false) }
+                } else if restore && !minimized { showWindow(false) }
             } catch {
-                if Task.isCancelled {
-                    if wasVisible { showWindow(false) }
-                    return
-                }
-                showError(error.localizedDescription, permission: error as? CaptureError == .permissionDenied)
+                guard selectionID == id, !Task.isCancelled else { return }
+                reportCaptureFailure(error)
             }
         }
+    }
+
+    func reportCaptureFailure(_ error: Error) {
+        showError(error.localizedDescription, permission: error as? CaptureError == .permissionDenied)
+    }
+
+    // Permission changes are sometimes effective before a relaunch. Only
+    // recheck an existing notice, never prompt at launch or on every focus.
+    func refreshPermission(ifGranted check: () -> Bool = CGPreflightScreenCaptureAccess) {
+        if permissionDenied && !capturing && check() { dismissError() }
     }
 
     func openFile() {
@@ -301,6 +353,7 @@ final class Workspace: ObservableObject {
         guard ready, job != .downloading else { page = .formula; showWindow(true); return }
         cancelJob()
         switchDeadline = nil
+        minimized = false
         let stamp = clipboard.changeCount
         page = .formula
         dismissError()
@@ -360,6 +413,7 @@ final class Workspace: ObservableObject {
     }
 
     func cancelJob() {
+        cancelSelection()
         pipeline?.cancel()
         jobTask?.cancel()
         jobTask = nil
@@ -402,7 +456,7 @@ final class Workspace: ObservableObject {
         reading = selected
         job = retry ? .retrying : .reading
         let clipboardStamp = clipboardAtStart ?? clipboard.changeCount
-        showWindow(false)
+        if !minimized { showWindow(false) }
         schedule { [self] in
             let start = CFAbsoluteTimeGetCurrent()
             do {

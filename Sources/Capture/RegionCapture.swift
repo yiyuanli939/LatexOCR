@@ -28,13 +28,17 @@ struct CaptureRegion {
     let screenRect: CGRect
     let sourceRect: CGRect
 
+    static func isValidDrag(_ rect: CGRect) -> Bool {
+        !rect.isNull && !rect.isInfinite && rect.width >= 4 && rect.height >= 4
+    }
+
     init?(displayID: CGDirectDisplayID, screenFrame: CGRect, selection: CGRect) {
         guard !screenFrame.isEmpty, !screenFrame.isInfinite,
               !selection.isNull, !selection.isInfinite,
               selection.minX.isFinite, selection.minY.isFinite,
               selection.maxX.isFinite, selection.maxY.isFinite else { return nil }
         let clipped = selection.standardized.intersection(screenFrame)
-        guard !clipped.isNull, clipped.width >= 4, clipped.height >= 4 else { return nil }
+        guard Self.isValidDrag(clipped) else { return nil }
         self.displayID = displayID
         self.screenFrame = screenFrame
         // Round in the same local coordinate system as the drag, even when a
@@ -82,9 +86,11 @@ final class RegionCapture: NSObject {
     private struct Session {
         let id: UUID
         let continuation: CheckedContinuation<CGImage?, Error>
-        let prepare: Task<Snapshot, Error>
+        var prepare: Task<Snapshot, Error>?
         var read: Task<Void, Never>?
         var timeout: Task<Void, Never>?
+        var observers: [(NotificationCenter, NSObjectProtocol)] = []
+        var acceptingInput = true
     }
     private var session: Session?
 
@@ -94,11 +100,13 @@ final class RegionCapture: NSObject {
         super.init()
     }
 
-    func select() async throws -> CGImage? {
+    func select(onDrag: @escaping () -> Void = {}, onShortcut: @escaping () -> Void = {}) async throws -> CGImage? {
         try await select(
             access: { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() },
-            prepare: Self.prepareSnapshot, choose: showPanels
-        )
+            prepare: Self.prepareSnapshot
+        ) { complete in
+            try showPanels(onDrag: onDrag, onShortcut: onShortcut, complete: complete)
+        }
     }
 
     /// Enumerate only metadata during the drag. Resolve the display again at
@@ -128,24 +136,36 @@ final class RegionCapture: NSObject {
         guard !Task.isCancelled else { return nil }
         cancel()
         lastScreenRect = nil
-        guard access() else { throw CaptureError.permissionDenied }
-        guard !Task.isCancelled else { return nil }
         let id = UUID()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let metadata = Task { [weak self] in
-                    do { return try await prepare() }
-                    catch {
+                guard !Task.isCancelled else { continuation.resume(returning: nil); return }
+                // The system permission prompt can run a nested event loop.
+                // Establish ownership before calling it so a cancellation wins.
+                session = Session(id: id, continuation: continuation)
+                let granted = access()
+                guard session?.id == id else { return }
+                guard !Task.isCancelled else { finish(id, .success(nil)); return }
+                guard granted else { finish(id, .failure(CaptureError.permissionDenied)); return }
+                session?.prepare = Task { [weak self] in
+                    do {
+                        try Task.checkCancellation()
+                        guard self?.session?.id == id else { throw CancellationError() }
+                        return try await prepare()
+                    } catch {
                         self?.finish(id, .failure(error))
                         throw error
                     }
                 }
-                session = Session(id: id, continuation: continuation, prepare: metadata)
-                observeChanges()
+                observeChanges(id: id)
+                guard isSelecting(id) else { return }
                 do {
                     try choose { [weak self] region in
                         self?.selected(region, id: id, timeout: timeout)
                     }
+                    // A task cancelled during panel creation may already have
+                    // queued its cancellation handler behind the metadata task.
+                    if Task.isCancelled { finish(id, .success(nil)) }
                 } catch {
                     finish(id, .failure(error))
                 }
@@ -155,20 +175,28 @@ final class RegionCapture: NSObject {
         }
     }
 
+    private func isSelecting(_ id: UUID) -> Bool {
+        session?.id == id && session?.acceptingInput == true
+    }
+
     private func selected(_ region: CaptureRegion?, id: UUID, timeout: Duration) {
-        guard let current = session, current.id == id, current.read == nil else { return }
-        guard let region else { cancel(); return }
+        guard isSelecting(id), let metadata = session?.prepare else { return }
+        guard let region else { finish(id, .success(nil)); return }
+        // Ordering windows out can synchronously trigger AppKit notifications.
+        session?.acceptingInput = false
         dismissPanels()
+        guard session?.id == id else { return }
         // Only time the system calls after mouse-up. The user can take as long
         // as they need to position a selection.
         session?.timeout = Task { [weak self] in
             do { try await Task.sleep(for: timeout) } catch { return }
             self?.finish(id, .failure(CaptureError.timedOut))
         }
-        session?.read = Task { [weak self, metadata = current.prepare] in
+        session?.read = Task { [weak self] in
             do {
                 let snapshot = try await metadata.value
                 try Task.checkCancellation()
+                guard self?.session?.id == id else { return }
                 let image = try await snapshot(region)
                 try Task.checkCancellation()
                 guard self?.session?.id == id else { return }
@@ -184,32 +212,54 @@ final class RegionCapture: NSObject {
         if let id = session?.id { finish(id, .success(nil)) }
     }
 
-    private func observeChanges() {
-        displayEvents.addObserver(
-            self, selector: #selector(displayChanged),
-            name: NSApplication.didChangeScreenParametersNotification, object: nil
-        )
+    private func observeChanges(id: UUID) {
+        func observe(_ center: NotificationCenter, _ name: Notification.Name) {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.finish(id, .success(nil)) }
+            }
+            session?.observers.append((center, token))
+        }
+        observe(displayEvents, NSApplication.didChangeScreenParametersNotification)
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.screensDidSleepNotification,
                      NSWorkspace.sessionDidResignActiveNotification] {
-            workspaceEvents.addObserver(
-                self, selector: #selector(displayChanged), name: name, object: nil
-            )
+            observe(workspaceEvents, name)
         }
     }
 
-    @objc private func displayChanged(_ notification: Notification) {
-        cancel()
-    }
-
-    private func showPanels(_ complete: @escaping (CaptureRegion?) -> Void) throws {
-        panels = NSScreen.screens.compactMap { SelectionPanel(screen: $0, completion: complete) }
-        guard let first = panels.first else { throw CaptureError.displayUnavailable }
+    private func showPanels(onDrag: @escaping () -> Void, onShortcut: @escaping () -> Void,
+                            complete: @escaping (CaptureRegion?) -> Void) throws {
+        guard let id = session?.id else { return }
         let pointer = NSEvent.mouseLocation
-        let active = panels.first(where: { $0.frame.contains(pointer) }) ?? first
-        active.showHint(awayFrom: pointer)
-        NSCursor.crosshair.push()
-        for panel in panels where session != nil { panel.orderFrontRegardless() }
-        if session != nil { active.makeKey() }
+        var screens = NSScreen.screens
+        if let index = screens.firstIndex(where: { $0.frame.contains(pointer) }) {
+            screens.swapAt(0, index)
+        }
+        var started = false
+        let beginDrag = { [weak self] in
+            guard self?.isSelecting(id) == true, !started else { return }
+            started = true
+            onDrag()
+        }
+        let shortcut = { [weak self] in
+            guard self?.isSelecting(id) == true else { return }
+            onShortcut()
+        }
+        // Present the pointer's display before allocating other full-screen
+        // windows. Cover all displays in this turn to catch cross-screen clicks.
+        for screen in screens {
+            guard isSelecting(id) else { return }
+            guard let panel = SelectionPanel(screen: screen, onDrag: beginDrag, onShortcut: shortcut,
+                                             completion: complete) else { continue }
+            guard isSelecting(id) else { return }
+            let active = panels.isEmpty
+            if active { panel.showHint(awayFrom: pointer) }
+            guard isSelecting(id) else { return }
+            panels.append(panel)
+            if active { NSCursor.crosshair.push() }
+            panel.orderFrontRegardless()
+            if active && isSelecting(id) { panel.makeKey() }
+        }
+        if isSelecting(id), panels.isEmpty { throw CaptureError.displayUnavailable }
     }
 
     private func dismissPanels() {
@@ -225,9 +275,8 @@ final class RegionCapture: NSObject {
         session = nil
         current.timeout?.cancel()
         current.read?.cancel()
-        current.prepare.cancel()
-        displayEvents.removeObserver(self)
-        workspaceEvents.removeObserver(self)
+        current.prepare?.cancel()
+        for (center, token) in current.observers { center.removeObserver(token) }
         dismissPanels()
         if case .failure(let error) = result {
             // ScreenCaptureKit can surface a plain NSError, for which the

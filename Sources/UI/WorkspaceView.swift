@@ -84,6 +84,8 @@ struct WorkspaceView: View {
                 Divider()
                 exportOptions
                 Divider()
+                Button(L("Minimize to Menu Bar", "最小化到菜单栏"), systemImage: "minus", action: model.minimizeToMenuBar)
+                    .keyboardShortcut("m")
                 Button(L("Quit LatexOCR", "退出 LatexOCR"), systemImage: "power") { NSApp.terminate(nil) }.keyboardShortcut("q")
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
@@ -392,14 +394,25 @@ struct WorkspaceView: View {
     private func notice(_ text: String, isError: Bool = false) -> some View {
         HStack(spacing: 8) {
             Image(systemName: isError ? "exclamationmark.circle" : "exclamationmark.triangle")
-            Text(text).font(.system(size: 12)).lineLimit(3).help(text).fixedSize(horizontal: false, vertical: true)
+            if isError && model.permissionDenied {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Allow screen recording to capture an equation.", "允许录屏后即可框选公式。"))
+                    Text(L("Or press ⌃⇧⌘4, then paste the image here.", "也可按 ⌃⇧⌘4 截图，再回到这里粘贴。"))
+                        .font(.caption).foregroundStyle(Ink.quiet)
+                }.font(.system(size: 12)).help(text)
+            } else {
+                Text(text).font(.system(size: 12)).lineLimit(3).help(text).fixedSize(horizontal: false, vertical: true)
+            }
             Spacer(minLength: 0)
             if isError && model.permissionDenied {
-                Button(L("Settings…", "打开系统设置…")) {
+                Button(L("Settings…", "系统设置…")) {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                         NSWorkspace.shared.open(url)
                     }
                 }
+                Button(L("Restart", "重启应用"), action: model.requestRestart)
+                    .help(L("Restart LatexOCR if macOS requires it after granting access.", "如果授权后系统要求重新打开应用，请点这里。"))
+                    .disabled(model.job != nil)
             }
             if isError {
                 Button(action: model.dismissError) { Image(systemName: "xmark") }.accessibilityLabel(L("Dismiss", "关闭提示"))

@@ -4,9 +4,11 @@
 
 按 **⌃⌘M**（Control–Command–M），框选一个公式。识别完成后，按 **⌘V** 粘贴。识别和预览都在 Mac 上完成，下载模型后可以离线使用。
 
-**[下载 Mac 版 0.6.1（ZIP）](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.1/LatexOCR-0.6.1-macOS-arm64.zip)** · [SHA-256 校验值](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.1/LatexOCR-0.6.1-macOS-arm64.zip.sha256) · [版本说明](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.1)
+**[下载 Mac 版 0.6.2（ZIP）](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.2/LatexOCR-0.6.2-macOS-arm64.zip)** · [SHA-256 校验值](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.2/LatexOCR-0.6.2-macOS-arm64.zip.sha256) · [版本说明](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.2)
 
-适用于搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac。应用已用 Developer ID 签名，并通过 Apple 公证。
+适用于搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac。应用已用 Developer ID 签名并通过 Apple 公证。
+
+**如果你还在用 0.6.1 或更早版本**，请手动下载 0.6.2，退出 LatexOCR，再替换「应用程序」中的旧版。自动更新从 0.6.2 开始提供。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/preview-zh-dark.png">
@@ -16,13 +18,21 @@
 ## 安装与截图
 
 1. 解压后将 **LatexOCR.app** 拖进「应用程序」，打开并下载一个模型。默认的 **PaddleOCR-VL 1.8 8-bit** 体积最小（1.1 GB）。
-2. 按 **⌃⌘M**。首次截图时，前往「系统设置 → 隐私与安全 → 录屏与系统录音」允许 LatexOCR 录屏，按提示退出并重新打开。直接打开或粘贴图片无需录屏权限。
-3. 在同一块屏幕上框选一个公式，四周稍留空白。松开鼠标开始识别，按 **Esc** 取消框选。
+2. 按 **⌃⌘M**。如需授权，前往「系统设置 → 隐私与安全 → 录屏与系统录音」允许 LatexOCR 录屏。切回 LatexOCR 后，应用会重新检查权限。如果 macOS 提示退出并重新打开，请按提示操作。
+3. 在同一块屏幕上框选一个公式，四周稍留空白。松开鼠标开始识别。
 4. 看到「已复制」后，切回编辑器粘贴。按 **⌘1** 可以对照原图，尤其留意负号和上下标。如果改了 LaTeX，按 **⌘Return** 复制修改后的公式。
 
-如果公式有警告，或者你在识别时复制了其他内容，LatexOCR 会跳过自动复制。关闭面板后快捷键仍然有效。点菜单栏的 **ƒ(x)** 可以重新打开面板或退出应用。
+如果公式有警告，或者你在识别时复制了其他内容，LatexOCR 会跳过自动复制。
+
+**没有录屏权限时**，按 macOS 自带的 **⌃⇧⌘4** 框选公式，截图会复制到剪贴板。点菜单栏的 **ƒ(x) → 粘贴图像** 即可识别，也可以直接打开图片文件。
+
+点窗口的**黄色按钮**或按 **⌘M**，面板会最小化到菜单栏，当前公式仍会保留。选择 **ƒ(x) → 显示 LatexOCR** 可以回到这条公式。也可以直接按 **⌃⌘M** 框选下一条，按 **Esc** 取消框选。
 
 如果快捷键冲突，可在「设置 → 截图快捷键」中更改。界面语言默认跟随系统。可在「设置 → 语言」里切换简体中文和英文，无需重启。
+
+## 更新
+
+默认情况下，LatexOCR 运行时会通过 Sparkle 每天检查一次更新。发现新版本后，应用会在后台自动下载，通常在你选择 **ƒ(x) → 退出 LatexOCR** 时安装。可以在「设置」中关闭自动更新。要手动检查，请在菜单栏的 **ƒ(x)** 或「设置」中选择「检查更新…」。
 
 ## 智能复制
 
@@ -63,7 +73,7 @@ Apple 芯片的 CPU 和 GPU 共用内存。「模型」页的 MLX 用量和应�
 
 ## 隐私
 
-LatexOCR 从 Hugging Face 下载指定版本的模型文件，并校验 SHA-256。图片在本机识别，公式由内置的 KaTeX 渲染。无需账号或 API 密钥。
+公式识别和内置的 KaTeX 预览都可离线使用。检查和下载应用更新只访问 GitHub。模型文件从 Hugging Face 单独下载，LatexOCR 会核对指定版本的 SHA-256 校验值。无需账号或 API 密钥。
 
 历史记录默认关闭。开启后，应用会将最近 30 个 LaTeX 公式保存在 `~/Library/Application Support/LatexOCR/history.json`，截图只留在内存中。关闭历史记录会删除已保存的公式。模型文件也在同一目录下。
 

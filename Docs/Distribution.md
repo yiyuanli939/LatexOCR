@@ -13,6 +13,26 @@ Tools/package-release.sh /path/to/LatexOCR.app
 
 The script creates a ZIP, unpacks it, checks the signature, validates the stapled ticket and runs a Gatekeeper assessment. It places the verified ZIP and SHA-256 checksum under `dist/`. Test a fresh copy of that ZIP with a sample equation before attaching both files to the GitHub release for the matching tag.
 
-After downloading both files from GitHub into the same directory, check the archive with `shasum -a 256 -c LatexOCR-0.6.1-macOS-arm64.zip.sha256`, substituting the version you downloaded.
+After downloading both files from GitHub into the same directory, check the archive with `shasum -a 256 -c LatexOCR-0.6.2-macOS-arm64.zip.sha256`, substituting the version you downloaded.
 
 For details, see [Apple’s notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+
+## Signed updates
+
+The app checks the signed `appcast.xml` on the main branch. The feed contains a single full ZIP for the current stable release. The Ed25519 signing key stays in the maintainer's login keychain under the Sparkle account `org.latexocr.LatexOCR`. Its public half must match `SUPublicEDKey` in the installed app. Keep the original key when publishing an update.
+
+After packaging and testing the notarized app, run the following command with the new ZIP filename.
+
+```sh
+python3 Tools/sign-update.py dist/LatexOCR-0.6.2-macOS-arm64.zip
+```
+
+The tool uses Sparkle from the Xcode package artifacts. Pass `--bin` if your Derived Data path differs. It verifies the bundle, the key, both signatures, the bundle identifier, the build number and the GitHub download URL. Upload the exact ZIP and checksum to the corresponding GitHub release. For subsequent releases, publish the generated feed on main once the archive is publicly downloadable. Preserve the signed bytes including the XML comment.
+
+Download the feed from the URL in the installed Info.plist and compare its bytes with the generated file. Verify the downloaded ZIP and feed against the public key embedded in the signed app. This step uses CryptoKit and needs no Keychain access.
+
+```sh
+python3 Tools/sign-update.py --verify-feed /path/to/appcast.xml /path/to/LatexOCR-0.6.2-macOS-arm64.zip
+```
+
+Use **Check for Updates…** in a copy of the previous Sparkle-enabled version to test the upgrade. Versions before 0.6.2 require a manual download.

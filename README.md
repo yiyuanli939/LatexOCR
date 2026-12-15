@@ -4,9 +4,11 @@ English · [简体中文](README.zh-CN.md)
 
 Press **⌃⌘M** (Control–Command–M), drag around an equation, then paste with **⌘V**. Recognition and preview run on your Mac. Once you download a model, you can work offline.
 
-**[Download 0.6.1 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.1/LatexOCR-0.6.1-macOS-arm64.zip)** · [SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.1/LatexOCR-0.6.1-macOS-arm64.zip.sha256) · [Release notes](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.1)
+**[Download 0.6.2 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.2/LatexOCR-0.6.2-macOS-arm64.zip)** · [SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.2/LatexOCR-0.6.2-macOS-arm64.zip.sha256) · [Release notes](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.2)
 
-Requires Apple silicon and macOS 15 or later. The app is signed with Developer ID and notarized by Apple.
+Requires Apple silicon and macOS 15 or later. Signed with Developer ID and notarized by Apple.
+
+**Upgrading from 0.6.1 or earlier?** Download 0.6.2 manually, quit LatexOCR and replace the app in Applications. Automatic updates start with 0.6.2.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/preview-dark.png">
@@ -16,13 +18,21 @@ Requires Apple silicon and macOS 15 or later. The app is signed with Developer I
 ## Install and capture
 
 1. Unzip the download, move **LatexOCR.app** to Applications, then open it. Download one model. The default, **PaddleOCR-VL 1.8 8-bit**, is the smallest at 1.1 GB.
-2. Press **⌃⌘M**. For screen capture, allow LatexOCR in **System Settings → Privacy & Security → Screen & System Audio Recording**. Reopen the app if prompted. You can also open or paste an image without granting screen access.
-3. Frame one equation on a single display, leaving a little space around it. Release to recognize, or press **Esc** to cancel.
+2. Press **⌃⌘M**. If prompted, allow LatexOCR in **System Settings → Privacy & Security → Screen & System Audio Recording**. Switch back to LatexOCR to recheck access. If macOS asks you to quit and reopen the app, follow that prompt.
+3. Frame one equation on a single display, leaving a little space around it. Release the mouse button to start recognition.
 4. When **Copied** appears, paste into your editor. Use **⌘1** to compare the preview with the original. Check minus signs and exponents, edit the LaTeX if needed, then press **⌘Return** to copy your changes.
 
-Warnings and newer clipboard contents block automatic copying. Closing the panel leaves the shortcut active. Use the **ƒ(x)** menu to reopen the panel or quit.
+Warnings and newer clipboard contents block automatic copying.
+
+**Without screen access**, use the macOS shortcut **⌃⇧⌘4** and drag around the equation to copy a screenshot. Choose **ƒ(x) → Paste Image** in the menu bar, or open an image file in LatexOCR.
+
+Click the **yellow window button** or press **⌘M** to minimize to the menu bar. Your current formula stays in the panel. Choose **ƒ(x) → Show LatexOCR** to return to it, or press **⌃⌘M** to select another equation directly. Press **Esc** while selecting to cancel.
 
 Change **Settings → Capture shortcut** if another app uses ⌃⌘M. The interface follows macOS by default. **Settings → Language** offers **System**, **English** and **简体中文**.
+
+## Updates
+
+By default, Sparkle checks for updates daily while LatexOCR is running. It downloads available updates in the background and normally installs them when you choose **ƒ(x) → Quit LatexOCR**. You can turn off automatic updates in **Settings**. To check manually, choose **Check for Updates…** in the **ƒ(x)** menu or in **Settings**.
 
 ## Smart Copy
 
@@ -61,7 +71,7 @@ Apple silicon shares memory between the CPU and GPU. Adding the MLX counters to 
 
 ## Privacy
 
-LatexOCR downloads pinned model files from Hugging Face and verifies their SHA-256 checksums. It processes images locally and renders formulas with bundled KaTeX. No account or API key is required.
+Recognition and the bundled KaTeX preview work offline. App update checks and downloads use GitHub only. Model files download separately from Hugging Face at pinned revisions, and LatexOCR verifies their SHA-256 checksums. No account or API key is required.
 
 History is off by default. If enabled, it saves up to 30 LaTeX formulas in `~/Library/Application Support/LatexOCR/history.json`. Screenshots stay in memory. Turning history off deletes the saved formulas. Model files live in the same support directory.
 

@@ -5,9 +5,12 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private var item: NSStatusItem!
-    private var window: CaptureKeyPanel!
+    private var window: WorkspacePanel!
     private var workspace: Workspace!
     private let captureItem = NSMenuItem(title: L("Capture Formula", "截取公式"), action: #selector(snip), keyEquivalent: "")
+    private var updateItem: NSMenuItem?
+    private var minimizeItem: NSMenuItem?
+    private var restartPending = false
     private var autoHide: Task<Void, Never>?
     private var pressure: DispatchSourceMemoryPressure?
 
@@ -15,7 +18,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         workspace = Workspace()
         workspace.language.activate()
-        workspace.languageChanged = { [weak self] in self?.installMenus() }
+        workspace.languageChanged = { [weak self] in
+            self?.window.refreshLanguage()
+            self?.installMenus()
+        }
+        workspace.requestRestart = { [weak self] in self?.restartForAccess() }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(activeAppChanged),
             name: NSWorkspace.didActivateApplicationNotification, object: nil
@@ -26,15 +33,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         pressure = monitor
         monitor.resume()
         installMenus()
-        KeyboardShortcuts.onKeyDown(for: .captureFormula) { [weak self] in self?.snip() }
+        KeyboardShortcuts.onKeyDown(for: .captureFormula) { [weak self] in self?.handleShortcut() }
         workspace.refreshShortcut()
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self, selector: #selector(retryShortcutIfNeeded),
-            name: NSWorkspace.didTerminateApplicationNotification, object: nil
+        for name in [NSWorkspace.didTerminateApplicationNotification, NSWorkspace.didWakeNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self, selector: #selector(retryShortcutIfNeeded), name: name, object: nil
+            )
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(retryShortcutIfNeeded), name: NSMenu.didEndTrackingNotification, object: nil
         )
-        window = CaptureKeyPanel(contentRect: NSRect(origin: .zero, size: WorkspaceView.size),
-                         styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.onCaptureKey = { [weak self] in self?.snip() }
+        window = WorkspacePanel()
+        window.onCaptureKey = { [weak self] in self?.handleShortcut() }
+        window.onMinimize = { [weak self] in self?.workspace.minimizeToMenuBar() }
         window.title = "LatexOCR"
         window.delegate = self
         window.animationBehavior = .none
@@ -67,6 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         if workspace.lifetime == .always { workspace.warmUp() }
         present(true)
+        workspace.updates.reminder = { [weak self] pending in self?.updateStatusIcon(pending) }
+        workspace.updates.start()
     }
 
     private func scheduleDismissal() {
@@ -89,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func windowDidBecomeKey(_ notification: Notification) {
         autoHide?.cancel()
         workspace.refreshCopyState()
+        workspace.refreshPermission()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -96,12 +111,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if workspace.job != .downloading { workspace.cancelJob() }
     }
 
+    private func updateStatusIcon(_ pending: Bool) {
+        let symbol = pending ? "arrow.down.circle.fill" : "function"
+        item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "LatexOCR")
+        item.button?.toolTip = pending ? L("LatexOCR update available", "LatexOCR 有可用更新") : "LatexOCR"
+    }
+
     private func installMenus() {
         if item == nil { item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength) }
         captureItem.menu?.removeItem(captureItem)
         captureItem.title = L("Capture Formula", "截取公式")
-        item.button?.image = NSImage(systemSymbolName: "function", accessibilityDescription: "LatexOCR")
-        item.button?.toolTip = "LatexOCR"
+        updateStatusIcon(workspace.updates.pending)
         let menu = NSMenu()
         menu.delegate = self
         captureItem.target = self
@@ -116,10 +136,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         add(L("Paste Image", "粘贴图像"), #selector(pasteImage), "doc.on.clipboard")
         menu.addItem(.separator())
         add(L("Show LatexOCR", "显示 LatexOCR"), #selector(showApp), "macwindow")
+        add(L("Minimize to Menu Bar", "最小化到菜单栏"), #selector(minimize), "minus", key: "m")
+        minimizeItem = menu.items.last
         add(L("History", "历史记录"), #selector(history), "clock.arrow.circlepath")
         add(L("Models…", "模型…"), #selector(models), "cpu")
         add(L("Settings…", "设置…"), #selector(settings), "gearshape", key: ",")
         menu.addItem(.separator())
+        add(L("Check for Updates…", "检查更新…"), #selector(checkUpdates), "arrow.triangle.2.circlepath")
+        updateItem = menu.items.last
         add(L("Quit LatexOCR", "退出 LatexOCR"), #selector(quit), "power", key: "q")
         item.menu = menu
 
@@ -127,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let main = NSMenu()
         let app = NSMenu()
         app.addItem(withTitle: L("Settings…", "设置…"), action: #selector(settings), keyEquivalent: ",").target = self
+        app.addItem(withTitle: L("Minimize to Menu Bar", "最小化到菜单栏"), action: #selector(minimize), keyEquivalent: "m").target = self
         app.addItem(withTitle: L("Close", "关闭"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         app.addItem(withTitle: L("Quit LatexOCR", "退出 LatexOCR"), action: #selector(quit), keyEquivalent: "q").target = self
         main.addItem(NSMenuItem())
@@ -144,6 +169,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         workspace.refreshShortcut()
+        minimizeItem?.isHidden = window?.isVisible != true
+        updateItem?.title = workspace.updates.pending
+            ? L("Update LatexOCR…", "更新 LatexOCR…") : L("Check for Updates…", "检查更新…")
         captureItem.title = workspace.shortcut.isEmpty || workspace.conflict
             ? L("Capture Formula", "截取公式") : L("Capture Formula", "截取公式") + "     " + workspace.shortcut
     }
@@ -156,12 +184,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func retryShortcutIfNeeded(_ notification: Notification) {
-        // Another menu-bar utility may have owned the key at launch.
-        if workspace.conflict { workspace.refreshShortcut() }
+        // Registration can change when Carbon resumes after menu tracking.
+        DispatchQueue.main.async { [weak self] in self?.workspace.refreshShortcut() }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        workspace?.refreshShortcut()
+        workspace?.refreshPermission()
+    }
+
+    private func handleShortcut() {
+        item.menu?.cancelTracking()
+        workspace.captureShortcut()
+    }
+
+    private func restartForAccess() {
+        guard !restartPending, workspace.job == nil, !workspace.capturing else { return }
+        if workspace.hasResult {
+            let alert = NSAlert()
+            alert.messageText = L("Restart LatexOCR?", "重启 LatexOCR？")
+            alert.informativeText = L("The current image and formula will close. Copy any edits first.",
+                                      "重启会清除当前图片和公式。请先复制需要保留的内容。")
+            alert.addButton(withTitle: L("Cancel", "取消"))
+            alert.addButton(withTitle: L("Restart", "重启"))
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        }
+        restartPending = true
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) {
+            [weak self] app, error in
+            Task { @MainActor in
+                self?.restartPending = false
+                if let error { NSAlert(error: error).runModal(); return }
+                if let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                    NSApp.terminate(nil)
+                }
+            }
+        }
     }
 
     private func present(_ activate: Bool) {
         autoHide?.cancel()
+        workspace.windowPresented()
         workspace.refreshCopyState()
         if activate {
             NSApp.activate(ignoringOtherApps: true)
@@ -177,7 +242,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return true
     }
 
-    @objc private func showApp() { workspace.page = .formula; present(true) }
+    @objc private func showApp() { present(true) }
+    @objc private func minimize() { workspace.minimizeToMenuBar() }
+    @objc private func checkUpdates() { workspace.updates.check() }
     @objc private func settings() { workspace.page = .settings; present(true) }
     @objc private func history() { workspace.page = .history; present(true) }
     @objc private func models() { workspace.page = .models; present(true) }
