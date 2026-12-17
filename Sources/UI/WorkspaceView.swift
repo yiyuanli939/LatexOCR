@@ -1,6 +1,43 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Use the Edit menu's copy: responder so a text selection still gets ⌘C
+/// when the user moves back to the source editor.
+struct OriginalImageSelection: NSViewRepresentable {
+    let copyImage: () -> Void
+
+    func makeNSView(context: Context) -> SelectionView { SelectionView() }
+
+    func updateNSView(_ view: SelectionView, context: Context) {
+        view.copyImage = copyImage
+    }
+
+    final class SelectionView: NSView {
+        var copyImage: (() -> Void)?
+        override var acceptsFirstResponder: Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.makeFirstResponder(self)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            window?.makeFirstResponder(self)
+        }
+
+        @objc func copy(_ sender: Any?) { copyImage?() }
+
+        override func menu(for event: NSEvent) -> NSMenu {
+            let menu = NSMenu()
+            menu.addItem(withTitle: L("Copy original image", "复制原图"),
+                         action: #selector(copy(_:)), keyEquivalent: "").target = self
+            return menu
+        }
+    }
+}
+
 struct WorkspaceView: View {
     static let size = CGSize(width: 592, height: 424)
     static let minimumSize = CGSize(width: 500, height: 370)
@@ -252,14 +289,14 @@ struct WorkspaceView: View {
                     Text(model.reading.title).padding(.leading, 8)
                 } else { Text(model.readerName) }
                 Spacer(minLength: 0)
-                if model.source != nil && (model.preview != nil || model.editing) {
+                if model.source != nil && (model.editing || !model.latex.isEmpty) {
                     let back = model.preview == nil ? L("Back to source", "返回源码") : L("Show formula", "显示公式")
                     Button(model.showOriginal ? back : L("Show original", "显示原图"),
                            systemImage: model.showOriginal ? "function" : "photo") {
                         model.showOriginal.toggle()
                     }.keyboardShortcut("1", modifiers: .command)
                 }
-                if model.job != .reading, model.preview != nil || (model.source != nil && (model.showOriginal || !model.editing)) {
+                if model.job != .reading, model.preview != nil || model.originalImage != nil {
                     let label = enlarged ? L("Exit expanded view", "收起预览") : L("Expand preview", "展开预览")
                     Button { enlarged.toggle() } label: {
                         Image(systemName: enlarged ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
@@ -306,9 +343,16 @@ struct WorkspaceView: View {
                         .frame(width: area.size.width, height: area.size.height)
                         .foregroundStyle(Ink.text).accessibilityLabel(model.latex)
                 }
-            } else if let source = model.source, model.showOriginal || model.preview == nil && !model.editing {
+            } else if let source = model.originalImage {
                 Image(decorative: source, scale: 1).resizable().interpolation(.high).scaledToFit()
+                    .overlay {
+                        OriginalImageSelection {
+                            guard model.originalImage === source else { return }
+                            model.copy()
+                        }
+                    }
                     .accessibilityLabel(L("Original selection", "原始选区"))
+                    .help(L("Copy original image  ⌘C", "复制原图  ⌘C"))
             } else {
                 let status = model.warning == nil ? L("Typesetting…", "正在排版…") : L("Preview unavailable", "无法预览")
                 Text(model.latex.isEmpty ? L("Enter LaTeX below", "在下方输入 LaTeX") : status)
@@ -404,6 +448,9 @@ struct WorkspaceView: View {
     }
 
     private var outputHint: String? {
+        if let image = model.originalImage {
+            return L("Original", "原图") + " · \(image.width) × \(image.height) px"
+        }
         if model.format == .png, let image = model.preview?.ink {
             return "PNG · \(image.width) × \(image.height) px"
         }
@@ -446,11 +493,10 @@ struct WorkspaceView: View {
     private func formatBar(compact: Bool) -> some View {
         HStack(spacing: 1) {
             ForEach(FormulaFormat.allCases) { option in
-                let selected = model.format == option
+                let selected = !model.showOriginal && model.format == option
                 Button {
                     editingSource = false
                     enlarged = false
-                    model.showOriginal = false
                     model.chooseFormat(option)
                 } label: {
                     Text(option.shortTitle)
@@ -482,21 +528,30 @@ struct WorkspaceView: View {
 
     private var actions: some View {
         GeometryReader { area in
-            let compact = area.size.width < 564
-            let showCopyKey = area.size.width >= 624
+            let original = model.showOriginal
+            let compact = area.size.width < (original ? 584 : 564)
+            let showCopyKey = area.size.width >= (original ? 644 : 624)
             HStack(spacing: 8) {
                 capture(large: false, compact: compact, showKey: area.size.width >= 720)
                 Spacer(minLength: 0)
                 formatBar(compact: compact)
                 Button { model.copy() } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: model.copied ? "checkmark" : "doc.on.doc")
-                        Text(model.copied ? L("Copied", "已复制") : L("Copy", "复制"))
+                        if model.copied {
+                            Image(systemName: "checkmark")
+                            Text(L("Copied", "已复制"))
+                        } else if original {
+                            Text(L("Copy original", "复制原图"))
+                        } else {
+                            Image(systemName: "doc.on.doc")
+                            Text(L("Copy", "复制"))
+                        }
                         if showCopyKey && !model.copied { KeyHint(text: "⌘↩") }
                     }.fixedSize().frame(minWidth: showCopyKey ? 96 : 64)
                 }.buttonStyle(InkButton(kind: model.copied ? .success : .main))
                     .keyboardShortcut(.return, modifiers: .command)
-                    .help(L("Copy as \(model.format.title)  ⌘↩", "复制为\(model.format.title)  ⌘↩"))
+                    .help(original ? L("Copy original image  ⌘↩", "复制原图  ⌘↩")
+                                   : L("Copy as \(model.format.title)  ⌘↩", "复制为\(model.format.title)  ⌘↩"))
                     .disabled(!model.copyReady)
             }
             .padding(.horizontal, compact ? 12 : 17)

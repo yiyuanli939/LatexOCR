@@ -4,11 +4,11 @@ English · [简体中文](README.zh-CN.md)
 
 Press **⌃⌘M** (Control–Command–M), drag around an equation, then paste with **⌘V**. Recognition and preview run on your Mac. Once you download a model, you can work offline.
 
-**[Download 0.6.5 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.5/LatexOCR-0.6.5-macOS-arm64.zip)** · [SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.5/LatexOCR-0.6.5-macOS-arm64.zip.sha256) · [Release notes](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.5)
+**[Download 0.6.6 for Mac (ZIP)](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.6/LatexOCR-0.6.6-macOS-arm64.zip)** · [SHA-256](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.6/LatexOCR-0.6.6-macOS-arm64.zip.sha256) · [Release notes](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.6)
 
 Requires Apple silicon and macOS 15 or later. Signed with Developer ID and notarized by Apple.
 
-**Upgrading from 0.6.1 or earlier?** Download 0.6.5 manually, quit LatexOCR and replace the app in Applications. Automatic updates start with 0.6.2.
+**Upgrading from 0.6.1 or earlier?** Download 0.6.6 manually, quit LatexOCR and replace the app in Applications. Automatic updates start with 0.6.2.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/preview-dark.png">
@@ -23,6 +23,8 @@ Requires Apple silicon and macOS 15 or later. Signed with Developer ID and notar
 4. When **Copied** appears, paste into your editor. Use **⌘1** to compare the preview with the original. Check minus signs and exponents, edit the LaTeX if needed, then press **⌘Return** to copy your changes.
 
 Warnings and newer clipboard contents block automatic copying.
+
+**Copy the original image (0.6.6)** — Click **Show original** or press **⌘1**, then click **Copy original** or press **⌘Return**. You can also click the image and press **⌘C**. This copies the screenshot or imported image as a PNG with its background and colors. Choose **Show formula** or a format to return to formula copying. The **PNG** format still produces a typeset equation with a transparent background.
 
 **Without screen access**, use the macOS shortcut **⌃⇧⌘4** and drag around the equation to copy a screenshot. Choose **ƒ(x) → Paste Image** in the menu bar, or open an image file in LatexOCR.
 

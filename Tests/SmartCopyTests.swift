@@ -25,11 +25,12 @@ final class SmartCopyTests: XCTestCase {
         try await body(workspace, board, prefs)
     }
 
-    private func read(_ workspace: Workspace, switchTo: CopyApp? = nil) async throws {
+    private func read(_ workspace: Workspace, switchTo: CopyApp? = nil, duringRead: () -> Void = {}) async throws {
         try XCTSkipUnless(ModelStore(model: .paddle).installed, "Requires the Paddle model")
         let root = try XCTUnwrap(Bundle(for: Self.self).resourceURL)
         let image = try ImagePreprocessor.read(root.appending(path: "images/integral.png"))
         workspace.recognize(image, fromCapture: true)
+        duringRead()
         if let switchTo { workspace.applicationActivated(switchTo) }
         for _ in 0..<600 where workspace.job != nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(workspace.job)
@@ -233,6 +234,81 @@ final class SmartCopyTests: XCTestCase {
             XCTAssertEqual(board.string(forType: .string), "$x+1$")
             workspace.copy()
             XCTAssertEqual(board.string(forType: .string), "$$\nx+1\n$$")
+        }
+    }
+
+    func testCopyOriginalPreservesColorAndSizeBeforeRecognitionFinishes() async throws {
+        try await exercise { workspace, board, _ in
+            let rgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            let context = try XCTUnwrap(CGContext(data: nil, width: 8, height: 4, bitsPerComponent: 8,
+                bytesPerRow: 32, space: rgb,
+                bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
+            context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 4))
+            workspace.recognize(try XCTUnwrap(context.makeImage()))
+            XCTAssertTrue(workspace.copyReady)
+            workspace.copy()
+            XCTAssertTrue(workspace.copied)
+            XCTAssertNil(board.string(forType: .string))
+            let bytes = try XCTUnwrap(board.data(forType: .png))
+            let image = try XCTUnwrap(NSBitmapImageRep(data: bytes))
+            XCTAssertEqual(image.pixelsWide, 8)
+            XCTAssertEqual(image.pixelsHigh, 4)
+            let color = try XCTUnwrap(image.colorAt(x: 0, y: 0))
+            XCTAssertEqual(color.redComponent, 1, accuracy: 0.01)
+            XCTAssertEqual(color.greenComponent, 0, accuracy: 0.01)
+            XCTAssertEqual(color.blueComponent, 0, accuracy: 0.01)
+        }
+    }
+
+    func testManualOriginalCopySurvivesAppAndFormatSwitches() async throws {
+        try await exercise { workspace, board, _ in
+            workspace.applicationActivated(reader)
+            try await read(workspace)
+            let original = try XCTUnwrap(workspace.source)
+            let preview = try XCTUnwrap(workspace.preview)
+            workspace.showOriginal = true
+            XCTAssertFalse(workspace.copied)
+            XCTAssertEqual(board.string(forType: .string), workspace.latex)
+            workspace.copy()
+            XCTAssertTrue(workspace.copied)
+            let bytes = try XCTUnwrap(board.data(forType: .png))
+            let image = try XCTUnwrap(NSBitmapImageRep(data: bytes))
+            XCTAssertEqual(image.pixelsWide, original.width)
+            XCTAssertEqual(image.pixelsHigh, original.height)
+            let stamp = board.changeCount
+            workspace.applicationActivated(notes)
+            XCTAssertEqual(workspace.format, .latex)
+            workspace.chooseFormat(.png)
+            XCTAssertFalse(workspace.showOriginal)
+            XCTAssertFalse(workspace.copied)
+            XCTAssertEqual(board.changeCount, stamp)
+            workspace.copy()
+            XCTAssertNotEqual(try XCTUnwrap(board.data(forType: .png)), bytes)
+            workspace.showOriginal = true
+            workspace.copy(mathML: true)
+            XCTAssertEqual(board.string(forType: .string), preview.mathML)
+        }
+    }
+
+    func testRecognitionDoesNotReplaceAnOriginalCopiedDuringTheRead() async throws {
+        try await exercise { workspace, board, _ in
+            var stamp = 0
+            try await read(workspace) {
+                workspace.copy()
+                stamp = board.changeCount
+            }
+            XCTAssertFalse(workspace.showOriginal)
+            XCTAssertFalse(workspace.copied)
+            XCTAssertEqual(board.changeCount, stamp)
+            XCTAssertNotNil(board.data(forType: .png))
+            workspace.showOriginal = true
+            XCTAssertTrue(workspace.copied)
+            workspace.restore("x+y")
+            XCTAssertFalse(workspace.showOriginal)
+            workspace.copy()
+            XCTAssertEqual(board.string(forType: .string), "x+y")
+            XCTAssertNil(board.data(forType: .png))
         }
     }
 

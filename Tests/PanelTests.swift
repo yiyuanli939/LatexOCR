@@ -262,7 +262,7 @@ final class PanelTests: XCTestCase {
     }
 
     func testPanelLayouts() async throws {
-        try await exercise { workspace, _ in
+        try await exercise { workspace, board in
             let view = NSHostingView(rootView: WorkspaceView(model: workspace))
             view.sizingOptions = []
             let window = WorkspacePanel()
@@ -320,6 +320,52 @@ final class PanelTests: XCTestCase {
                 try await shot("result")
                 try await shot("result-dark", .darkAqua)
                 try await shot("store-result", size: CGSize(width: 640, height: 400))
+                // SwiftUI ignores mouse events until the panel has been ordered in.
+                window.alphaValue = 0
+                window.orderFront(nil)
+                defer { window.orderOut(nil) }
+                @MainActor func click(x: CGFloat, y: CGFloat) async throws {
+                    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                        let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: y),
+                            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                        window.sendEvent(event)
+                        try await Task.sleep(for: .milliseconds(40))
+                    }
+                }
+                try await click(x: view.bounds.width - 105, y: view.bounds.height - 68) // Show original
+                XCTAssertTrue(workspace.showOriginal)
+                try await shot("original")
+                try await shot("original-small", .darkAqua, size: WorkspaceView.minimumSize)
+                try await click(x: view.bounds.width - 68, y: 30) // Copy original
+                let png = try XCTUnwrap(board.data(forType: .png))
+                let stamp = board.changeCount
+                let selection = try XCTUnwrap(window.firstResponder as? OriginalImageSelection.SelectionView)
+                let editor = try XCTUnwrap(visibleEditor(view))
+                XCTAssertTrue(window.makeFirstResponder(editor))
+                XCTAssertTrue(window.firstResponder === editor)
+                let center = selection.convert(NSPoint(x: selection.bounds.midX, y: selection.bounds.midY), to: nil)
+                try await click(x: center.x, y: center.y)
+                XCTAssertTrue(window.firstResponder === selection)
+                XCTAssertTrue(selection.tryToPerform(NSSelectorFromString("copy:"), with: nil))
+                XCTAssertNotEqual(board.changeCount, stamp)
+                XCTAssertEqual(board.data(forType: .png), png)
+                XCTAssertTrue(workspace.copied)
+                board.clearContents()
+                workspace.refreshCopyState()
+                workspace.language = .chinese
+                try await shot("original-cn-small", size: WorkspaceView.minimumSize)
+                try await shot("original-cn-dark", .darkAqua)
+                workspace.language = .english
+                for (key, code) in [("1", UInt16(18)), ("\r", UInt16(36))] {
+                    let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+                    XCTAssertTrue(view.performKeyEquivalent(with: event))
+                    try await Task.sleep(for: .milliseconds(40))
+                }
+                XCTAssertFalse(workspace.showOriginal)
+                XCTAssertEqual(board.string(forType: .string), workspace.latex)
                 let source = workspace.latex
                 workspace.chooseFormat(.display)
                 try await shot("result-small", size: WorkspaceView.minimumSize)

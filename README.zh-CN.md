@@ -4,11 +4,11 @@
 
 按 **⌃⌘M**（Control–Command–M），框选一个公式。识别完成后，按 **⌘V** 粘贴。识别和预览都在 Mac 上完成，下载模型后可以离线使用。
 
-**[下载 Mac 版 0.6.5（ZIP）](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.5/LatexOCR-0.6.5-macOS-arm64.zip)** · [SHA-256 校验值](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.5/LatexOCR-0.6.5-macOS-arm64.zip.sha256) · [版本说明](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.5)
+**[下载 Mac 版 0.6.6（ZIP）](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.6/LatexOCR-0.6.6-macOS-arm64.zip)** · [SHA-256 校验值](https://github.com/yiyuanli939/LatexOCR/releases/download/v0.6.6/LatexOCR-0.6.6-macOS-arm64.zip.sha256) · [版本说明](https://github.com/yiyuanli939/LatexOCR/releases/tag/v0.6.6)
 
 适用于搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac。应用已用 Developer ID 签名并通过 Apple 公证。
 
-**如果你还在用 0.6.1 或更早版本**，请手动下载 0.6.5，退出 LatexOCR，再替换「应用程序」中的旧版。自动更新从 0.6.2 开始提供。
+**如果你还在用 0.6.1 或更早版本**，请手动下载 0.6.6，退出 LatexOCR，再替换「应用程序」中的旧版。自动更新从 0.6.2 开始提供。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/preview-zh-dark.png">
@@ -23,6 +23,8 @@
 4. 看到「已复制」后，切回编辑器粘贴。按 **⌘1** 可以对照原图，尤其留意负号和上下标。如果改了 LaTeX，按 **⌘Return** 复制修改后的公式。
 
 如果公式有警告，或者你在识别时复制了其他内容，LatexOCR 会跳过自动复制。
+
+**复制原图（0.6.6）**　点「显示原图」或按 **⌘1**，再点「复制原图」或按 **⌘Return**。也可以点一下原图，按 **⌘C**。复制的 PNG 会保留截图或导入图片的背景和颜色。点「显示公式」或选择任一公式格式，就能继续复制公式。格式栏的「PNG」仍会生成透明背景的排版公式图。
 
 **没有录屏权限时**，按 macOS 自带的 **⌃⇧⌘4** 框选公式，截图会复制到剪贴板。点菜单栏的 **ƒ(x) → 粘贴图像** 即可识别，也可以直接打开图片文件。
 

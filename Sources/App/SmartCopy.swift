@@ -91,21 +91,30 @@ struct SmartCopy {
     }
 }
 
+extension NSPasteboardItem {
+    @MainActor
+    static func pngImage(_ image: CGImage) -> NSPasteboardItem? {
+        let item = NSPasteboardItem()
+        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
+              item.setData(data, forType: .png) else { return nil }
+        return item
+    }
+}
+
 extension FormulaFormat {
     /// Prepare all data before touching the pasteboard. Only the current
     /// rendered formula is eligible for an image or MathML copy.
     @MainActor
     func pasteboardItem(latex: String, preview: FormulaPreview?) -> NSPasteboardItem? {
-        let item = NSPasteboardItem()
         switch self {
         case .png:
-            guard let ink = preview?.ink, ink.alphaInfo == .premultipliedLast,
-                  let data = NSBitmapImageRep(cgImage: ink).representation(using: .png, properties: [:]),
-                  item.setData(data, forType: .png) else { return nil }
+            guard let ink = preview?.ink, ink.alphaInfo == .premultipliedLast else { return nil }
+            return .pngImage(ink)
         case .latex, .inline, .display, .plainText, .mathML:
+            let item = NSPasteboardItem()
             guard let output = format(latex, preview: preview), !output.isEmpty, item.setString(output, forType: .string)
             else { return nil }
+            return item
         }
-        return item
     }
 }

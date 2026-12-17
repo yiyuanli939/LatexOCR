@@ -11,6 +11,7 @@ final class Workspace: ObservableObject {
         let latex: String
         let preview: FormulaPreview?
         let reader: ModelStore.Model?
+        let prefersOriginal: Bool
         private let message: (() -> String?)?
         var warning: String? { message?() }
 
@@ -19,6 +20,7 @@ final class Workspace: ObservableObject {
             self.latex = latex
             self.preview = preview
             self.reader = reader
+            prefersOriginal = reader != nil && (preview == nil || FormulaCleaner.looksLikeProse(latex))
             // Retain a translation only for results that actually need one.
             message = warning() == nil ? nil : warning
         }
@@ -96,13 +98,21 @@ final class Workspace: ObservableObject {
     @Published private var errorMessage: (() -> String)?
     var error: String? { errorMessage?() }
     @Published private(set) var permissionDenied = false
-    @Published private(set) var copied = false
+    private enum CopyTarget { case formula, original }
+    @Published private var lastCopy: (target: CopyTarget, stamp: Int)?
+    var copied: Bool { lastCopy?.target == (showOriginal ? .original : .formula) }
     @Published private(set) var elapsed: TimeInterval?
     @Published private(set) var history: FormulaHistory
     @Published private(set) var shortcut = ""
     @Published private(set) var conflict = false
     @Published private(set) var alternate: Candidate?
-    @Published var showOriginal = false
+    // Follow the current result until the user explicitly chooses a view.
+    @Published private var originalChoice: Bool?
+    var showOriginal: Bool {
+        get { source != nil && (originalChoice ?? current?.prefersOriginal ?? !editing) }
+        set { originalChoice = newValue }
+    }
+    var originalImage: CGImage? { showOriginal ? source : nil }
     @Published private(set) var smartCopy: SmartCopy
     @Published private(set) var copyApp: CopyApp?
     @Published private(set) var temporaryFormat: FormulaFormat?
@@ -145,12 +155,11 @@ final class Workspace: ObservableObject {
         didSet { defaults.set(hideAfterCopy, forKey: "hideAfterCopy") }
     }
     private var checking = false
-    private var copiedStamp: Int?
     @Published private var current: Candidate? {
         didSet { if inlineInk != nil { inlineInk = nil } }
     }
     var readerName: String { current?.reader?.title ?? (editing ? L("Edited", "已编辑") : reading.title) }
-    var copyReady: Bool { canCopy(format) }
+    var copyReady: Bool { showOriginal || canCopy(format) }
     func canCopy(_ choice: FormulaFormat) -> Bool {
         guard !latex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         switch choice {
@@ -547,8 +556,8 @@ final class Workspace: ObservableObject {
             warning = nil
             elapsed = nil
         }
-        copied = false
-        if !retry { showOriginal = false }
+        lastCopy = nil
+        if !retry { originalChoice = nil }
         let selected = override ?? (retry ? models.retry : models.primary)
         reading = selected
         job = retry ? .retrying : .reading
@@ -574,16 +583,14 @@ final class Workspace: ObservableObject {
                     }
                 }
                 try Task.checkCancellation()
-                let preserveOriginal = checking && showOriginal
                 checking = false
                 apply(best)
-                if preserveOriginal { showOriginal = true }
                 elapsed = CFAbsoluteTimeGetCurrent() - start
                 job = nil
                 if warning == nil {
-                    if autoCopy && copyReady && !retry && clipboard.changeCount == clipboardStamp {
+                    if autoCopy && canCopy(format) && !retry && clipboard.changeCount == clipboardStamp {
                         writeClipboard(format, expected: clipboardStamp)
-                        if copied && smartCopy.enabled && smartCopy.followSwitch && temporaryFormat == nil {
+                        if lastCopy?.target == .formula && smartCopy.enabled && smartCopy.followSwitch && temporaryFormat == nil {
                             switchDeadline = .now.advanced(by: .seconds(30))
                         }
                         if copied && fromCapture && hideAfterCopy { didCopyCapture() }
@@ -633,8 +640,7 @@ final class Workspace: ObservableObject {
         current = candidate
         latex = candidate.latex
         warning = candidate.warning
-        copied = false
-        showOriginal = candidate.reader != nil && FormulaCleaner.looksLikeProse(candidate.latex)
+        if lastCopy?.target == .formula { lastCopy = nil }
     }
 
     func switchResult() {
@@ -660,9 +666,9 @@ final class Workspace: ObservableObject {
         alternate = nil
         current = nil
         elapsed = nil
-        showOriginal = false
+        originalChoice = nil
         warning = nil
-        copied = false
+        lastCopy = nil
         guard !text.isEmpty else { return }
         guard text.utf16.count <= FormulaHistory.maxLength else {
             warning = tooLongMessage
@@ -673,9 +679,9 @@ final class Workspace: ObservableObject {
             let value = await evaluate(text)
             guard !Task.isCancelled else { return }
             editTask = nil
-            let wasCopied = copied
+            let previousCopy = lastCopy
             apply(value)
-            copied = wasCopied && clipboard.changeCount == copiedStamp
+            lastCopy = previousCopy?.stamp == clipboard.changeCount ? previousCopy : nil
         }
     }
 
@@ -683,7 +689,7 @@ final class Workspace: ObservableObject {
         switchDeadline = nil
         temporaryFormat = nil
         copyApp = smartCopy.enabled ? activeApp : nil
-        copied = false
+        lastCopy = nil
     }
 
     /// Called only when another regular application becomes active. Never
@@ -702,16 +708,16 @@ final class Workspace: ObservableObject {
         // The first destination gets one chance to adapt a fresh auto-copy.
         // A later switch can never rewrite an old result.
         switchDeadline = nil
-        guard now < deadline, autoCopy, copied, job == nil, warning == nil,
-              let stamp = copiedStamp, stamp == clipboard.changeCount else {
+        guard now < deadline, autoCopy, job == nil, warning == nil,
+              let lastCopy, lastCopy.target == .formula, lastCopy.stamp == clipboard.changeCount else {
             refreshCopyState()
             return
         }
         let previous = format
         copyApp = app
         if previous != format {
-            guard copyReady else { copied = false; return }
-            writeClipboard(format, expected: stamp)
+            guard canCopy(format) else { self.lastCopy = nil; return }
+            writeClipboard(format, expected: lastCopy.stamp)
         }
     }
 
@@ -750,34 +756,51 @@ final class Workspace: ObservableObject {
     private func preferenceChanged(from previous: FormulaFormat) {
         // A settings change should never take ownership of the clipboard.
         switchDeadline = nil
-        if previous != format { copied = false }
+        if previous != format && lastCopy?.target == .formula { lastCopy = nil }
     }
 
     func copy(mathML: Bool = false) {
+        if !mathML, let image = originalImage {
+            switchDeadline = nil
+            guard let item = NSPasteboardItem.pngImage(image) else {
+                errorMessage = { L("Couldn’t copy the original image.", "无法复制原图。") }
+                return
+            }
+            writeClipboard(item, target: .original)
+            return
+        }
         let choice: FormulaFormat = mathML ? .mathML : format
         guard canCopy(choice) else { return }
         if job == .retrying { cancelJob() }
         switchDeadline = nil
-        if mathML { temporaryFormat = .mathML }
+        if mathML { showOriginal = false; temporaryFormat = .mathML }
         writeClipboard(choice)
     }
 
     private func writeClipboard(_ choice: FormulaFormat, expected: Int? = nil) {
-        copied = false
+        lastCopy = nil
         guard let item = choice.pasteboardItem(latex: latex, preview: current?.preview) else {
             errorMessage = { L("Couldn’t prepare this format. Choose LaTeX to copy the source.", "无法生成所选格式。请选择 LaTeX 复制源码。") }
             return
         }
         if let expected, expected != clipboard.changeCount { return }
+        writeClipboard(item, target: .formula)
+    }
+
+    private func writeClipboard(_ item: NSPasteboardItem, target: CopyTarget) {
         clipboard.clearContents()
-        copied = clipboard.writeObjects([item])
-        copiedStamp = copied ? clipboard.changeCount : nil
-        if !copied { errorMessage = { L("The clipboard is unavailable. Try copying again.", "无法写入剪贴板，请重试。") } }
-        if keepHistory && copied && latex.utf16.count <= FormulaHistory.maxLength { record() }
+        guard clipboard.writeObjects([item]) else {
+            lastCopy = nil
+            errorMessage = { L("The clipboard is unavailable. Try copying again.", "无法写入剪贴板，请重试。") }
+            return
+        }
+        lastCopy = (target, clipboard.changeCount)
+        if target == .formula && keepHistory && latex.utf16.count <= FormulaHistory.maxLength { record() }
     }
 
     func chooseFormat(_ newFormat: FormulaFormat) {
         guard canCopy(newFormat) else { return }
+        showOriginal = false
         let previous = format
         switchDeadline = nil
         if smartCopy.enabled {
@@ -790,6 +813,7 @@ final class Workspace: ObservableObject {
     }
 
     func useAutomaticFormat() {
+        showOriginal = false
         let previous = format
         switchDeadline = nil
         temporaryFormat = nil
@@ -799,15 +823,14 @@ final class Workspace: ObservableObject {
     private func updateCopiedResult(from previous: FormulaFormat) {
         // Choosing the current format pins it for this result without a second copy.
         refreshCopyState()
-        guard previous != format else { return }
-        let replace = autoCopy && copied && warning == nil
-        copied = false
-        if replace && copyReady, let stamp = copiedStamp { writeClipboard(format, expected: stamp) }
+        guard previous != format, let lastCopy, lastCopy.target == .formula else { return }
+        self.lastCopy = nil
+        if autoCopy && warning == nil && canCopy(format) { writeClipboard(format, expected: lastCopy.stamp) }
     }
 
     func refreshCopyState() {
-        if copied && copiedStamp != clipboard.changeCount {
-            copied = false
+        if let lastCopy, lastCopy.stamp != clipboard.changeCount {
+            self.lastCopy = nil
             switchDeadline = nil
         }
     }
@@ -830,7 +853,6 @@ final class Workspace: ObservableObject {
         page = .formula
         elapsed = nil
         source = nil
-        showOriginal = false
         beginCopyContext()
         edit(text)
     }
